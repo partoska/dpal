@@ -4,29 +4,38 @@
 
 # Daemon Pal
 
-[![Version](https://img.shields.io/badge/version-1.4.2-blue.svg)](https://github.com/partoska/dpal/releases/tag/v1.4.2)
+[![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](https://github.com/partoska/dpal/releases/tag/v2.0.0)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE.txt)
 [![Build](https://github.com/partoska/dpal/actions/workflows/build.yml/badge.svg)](https://github.com/partoska/dpal/actions/workflows/build.yml)
 [![npm](https://img.shields.io/npm/v/@partoska/dpal.svg)](https://www.npmjs.com/package/@partoska/dpal)
 
-Daemon Pal is a compact tool for process control designed to operate in two modes: as a control process and as a command executor. The control process manages the lifecycle of other processes, while the executor allows you to modify the behavior of the control process.
+Daemon Pal keeps programs running. One control process starts them, restarts
+them when they exit, and keeps their output in rotated log files; short commands
+tell it what to do. It is a single native executable without dependencies, and
+its control process takes less than 2 MB of memory.
+
+The same functions are available to C programs as a library, `libdpal`.
 
 ## Features
 
-- Dual-mode operation (control process and command executor).
-- Process lifecycle management.
-- Configurable working directory.
-- Import/export process lists.
-- Automatic process startup.
-- Process persistence across restarts.
-- Individual and batch process control.
+- Starts, stops, restarts and lists processes, one by one or all at once.
+- Reads and writes lists of processes as INI files.
+- Captures output into log files, rotates them, and follows them (`-L`).
+- Stops a process together with everything it has started.
+- Applies an edited list to the running processes and leaves the unchanged ones
+  alone (`--reload`).
+- Restores the list of processes when the control process starts again.
+- Prints JSON, CSV or plain names for scripts and agents, with meaningful exit
+  codes.
+- Runs any number of independent control processes, one per working directory.
 
 ## Supported Platforms
 
-| OS    | Architectures                                |
-| ----- | -------------------------------------------- |
-| macOS | Universal (Intel & Apple Silicon), macOS 11+ |
-| Linux | amd64, arm64, armhf (ARMv6+)                 |
+| OS      | Architectures                                |
+| ------- | -------------------------------------------- |
+| macOS   | Universal (Intel & Apple Silicon), macOS 11+ |
+| Linux   | amd64, arm64, armhf (ARMv6+)                 |
+| Windows | amd64, arm64, Windows 10+                    |
 
 ## Installation
 
@@ -36,7 +45,14 @@ Daemon Pal is a compact tool for process control designed to operate in two mode
 brew install partoska/tap/dpal
 ```
 
-### npm (macOS, Linux amd64/arm64/armhf)
+### Scoop (Windows)
+
+```powershell
+scoop bucket add partoska https://github.com/partoska/scoop-bucket
+scoop install partoska/dpal
+```
+
+### npm (macOS, Linux amd64/arm64/armhf, Windows)
 
 ```bash
 npm install -g @partoska/dpal
@@ -46,8 +62,10 @@ npm install -g @partoska/dpal
 
 Every [GitHub release](https://github.com/partoska/dpal/releases) ships a macOS
 `.pkg`, Linux `.deb` (amd64, arm64, armhf) and `.rpm` (amd64, arm64) packages,
-`.tar.gz` archives, bare binaries, and a `SHA256SUMS` file. For example, on
-Raspberry Pi OS (32-bit):
+Windows installers (`_setup.exe` for amd64 and arm64, `.msi` for amd64),
+`.tar.gz` and `.zip` archives, bare binaries, and a `SHA256SUMS` file. The
+packages contain the library with its headers as well. For example, on Raspberry
+Pi OS (32-bit):
 
 ```bash
 sudo apt install ./dpal_<version>_linux_armhf.deb
@@ -55,8 +73,8 @@ sudo apt install ./dpal_<version>_linux_armhf.deb
 
 ### Build from source
 
-Prerequisites: CMake 3.13+, a C99 compiler (gcc/clang), and a POSIX-compliant
-operating system.
+Prerequisites: CMake 3.20+ and a C99 compiler (GCC, Clang, MinGW-w64 or MSVC).
+On macOS and Linux plain `make` works too.
 
 ```bash
 git clone https://github.com/partoska/dpal && cd dpal
@@ -80,113 +98,254 @@ custom skill in Claude.
 
 ## Usage
 
-### General Options
-
-- `-h, --help`: Print help message.
-- `-v, --version`: Print version information.
-
-### Control Process Mode
-
-Start the control process first to manage other processes:
+Start the control process, then give it something to do:
 
 ```bash
-dpal -C [-D workdir] [-f] [-i procs.ini] [-a]
+dpal -C --detach                          # Start the control process.
+dpal -c /usr/bin/python3 -m http.server   # Add a process.
+dpal -s python3                           # Start it.
+dpal -l -a                                # List all processes.
+dpal -L python3                           # Follow its output.
+dpal -p                                   # Keep the list for the next time.
+dpal -k                                   # Stop everything.
 ```
 
-Options:
-- `-C, --control`: Starts control process.
-- `-D, --dir`: Specifies working directory (Default: `${DPAL_HOME}` and `${HOME}/.dpal`).
-- `-f, --force`: Forces start even when another process is running (recovery option).
-- `-i, --ini`: Utilizes processes defined in the provided file.
-- `-a, --auto-start`: Automatically starts each process in the current list.
+`dpal -h` prints all options, `dpal -V` the version.
 
-### Command Executor Mode
-
-Modify the behavior of a running control process. Processes can be specified by NAME or ID (unless -a/--all is used).
+### Control process
 
 ```bash
-dpal [-D workdir] [-f] COMMAND [-a]
-dpal [-D workdir] [-f] -l [-F format] [-a]
-dpal [-D workdir] [-f] -i | -e procs.ini
-dpal [-D workdir] [-f] -c EXEC [args...]
-dpal [-D workdir] [-f] -p | -k
-dpal [-D workdir] [-f] -L [-n lines] [--no-follow] [-a]
+dpal -C [-D workdir] [-i procs.ini] [-a] [--detach]
 ```
 
-Options:
-- `-D, --dir`: Specifies control process working directory.
-- `-f, --force`: Forces command execution despite other running processes.
-- `-i, --import`: Imports process list from file.
-- `-e, --export`: Exports process list to file.
-- `-p, --persist`: Saves current process list permanently.
-- `-k, --kill`: Shuts down the control process (stops all controlled processes).
-- `-a, --all`: Applies command to ALL processes.
-- `-l, --list`: Lists all available processes.
+- `-C, --control`: Starts the control process.
+- `-D, --dir`: Working directory (see [below](#working-directory)).
+- `-i, --ini`: Loads the processes of a file instead of `dpal.ini` in the
+  working directory.
+- `-a, --auto-start`: Starts each process of the list.
+- `--detach`: Runs in the background. Returns once commands can be executed, or
+  with an error when the start has failed.
+- `-f, --force`: Accepted, but has no effect anymore: a crashed control process
+  does not get in the way of a new one.
+
+### Commands
+
+```bash
+dpal [-D workdir] COMMAND [-w [--timeout seconds]] [-F format] -a | PROCESS...
+dpal [-D workdir] -c PROGRAM [ARGUMENT...]
+dpal [-D workdir] -i | -e procs.ini
+dpal [-D workdir] --reload [--dry-run] [-i procs.ini] [-a] [-F format]
+dpal [-D workdir] -p | -k [-w]
+dpal [-D workdir] -L [-n lines] [--no-follow] -a | PROCESS...
+```
+
+A `PROCESS` is a name or an ID; `-a, --all` stands for all of them.
+
+- `-l, --list`: Lists processes.
 - `-s, --start`: Starts a process.
-- `-t, --stop`: Terminates a process (sends SIGTERM).
-- `-r, --restart`: Terminates and restarts a process.
-- `-c, --create`: Adds a new process from EXEC path and arguments.
-- `-d, --delete`: Removes a process from the list.
-- `-L, --log`: Prints the last lines of the process logs and follows them
-  until interrupted. Each line is prefixed with the process name and `|` for
-  stdout or `!` for stderr.
-- `-n, --lines`: Number of last lines printed from each log with `-L`
-  (Default: 10).
-- `--no-follow`: Exits after printing the last lines with `-L`.
-- `-F, --format`: Output format of `-l`: `plain` (default), `json`, `csv`, or
-  `one` (process names only, one per line).
+- `-t, --stop`: Stops a process and those it has started
+  (see [below](#stopping)).
+- `-r, --restart`: Stops and starts a process.
+- `-d, --delete`: Removes a stopped process from the list.
+- `-c, --create`: Adds a process that runs in the current directory. Everything
+  that follows belongs to it.
+- `-i, --import`: Adds the processes of a file.
+- `--reload`: Makes the list the same as `dpal.ini` in the working directory, or
+  as the file of `-i` (see [below](#reloading)).
+- `-e, --export`: Writes the list to a file.
+- `-p, --persist`: Writes the list to `dpal.ini` in the working directory, which
+  the next control process loads.
+- `-k, --kill`: Stops all processes and the control process.
+- `-L, --log`: Prints the last lines of the logs and follows them until
+  interrupted. Each line is prefixed with the process name and `|` for stdout or
+  `!` for stderr.
+
+Options of commands:
+
+- `-w, --wait`: With `-s`, `-t`, `-r` and `-k`, waits until it is done.
+- `--timeout`: Longest wait in seconds (default: 30).
+- `-F, --format`: Output format: `plain` (default), `json`, `csv`, or `one`
+  (process names only, one per line).
+- `-n, --lines`: Number of last lines `-L` prints from each log (default: 10).
+- `--no-follow`: Makes `-L` exit after the last lines.
+
+### Exit codes
+
+| Code | Meaning                                                 |
+| ---- | ------------------------------------------------------- |
+| 0    | Success                                                 |
+| 1    | Failure, e.g. a program that cannot be started          |
+| 2    | Invalid arguments                                       |
+| 3    | No control process is running                           |
+| 4    | Process not found                                       |
+| 5    | `--wait` has reached its timeout; the command goes on   |
+
+With several processes, all of them are handled, and the code is that of the
+first failure.
+
+### JSON
+
+`-l`, `-s`, `-t`, `-r`, `-c` and `-d` print the processes they concern as an
+array with one object per line:
+
+```json
+[
+  {"id":1,"name":"web","state":"running","pid":1441,"restarts":2,"phase":"waiting","uptime":0,"lastExit":{"code":1},"stdout":"/home/me/.dpal/log/web-out.log","stderr":"/home/me/.dpal/log/web-err.log"}
+]
+```
+
+- `state` is `running` or `stopped`; `phase` tells more: `running`, `stopped`,
+  `stopping`, `waiting` for the next start after an exit, or `removing` when a
+  reload has removed the process, but it has not ended yet.
+- `uptime` is in seconds.
+- `lastExit` is `null`, `{"code":N}`, `{"signal":N}`, or `{"error":"..."}` when
+  the program could not be started.
+
+Failures go to stderr, one object per line:
+`{"error":"not_found","message":"Process not found: \"api\""}`.
 
 ## Configuration
 
-Daemon Pal looks for its working directory in the following locations:
+### Working directory
 
-1. `${DPAL_HOME}`
-2. `${HOME}/.dpal`
-3. Current working directory
+Each control process has a working directory, which also tells commands where to
+find it. It is the first of:
 
-Process definitions can be imported from and exported to INI files using the `-i` and `-e` options respectively.
+1. `-D, --dir`
+2. `${DPAL_HOME}`
+3. `.dpal` in the home directory (`${HOME}`, or `%USERPROFILE%` on Windows)
 
-## Examples
+It contains the list of processes (`dpal.ini`) and their logs
+(`log/NAME-out.log`, `log/NAME-err.log`; rotated ones end with `.0`, `.1`, and
+so on). Only its owner can send commands.
 
-1. Start control process with automatic process startup:
-```bash
-dpal -C -a &
+### Lists of processes
+
+```ini
+; A comment has a line of its own.
+[web]
+App=/usr/bin/python3
+Dir=/srv/www
+Arg=python3
+Arg=-m
+Arg=http.server
+Env=(Name=PYTHONUNBUFFERED,Value=1)
+RestartSec=5
+LogMaxSize=1048576
+LogRotation=3
 ```
 
-2. Import processes from configuration:
+| Key           | Meaning                                                              |
+| ------------- | -------------------------------------------------------------------- |
+| `App`         | Program (required). Without a slash it is looked up on the `PATH`.   |
+| `Dir`         | Directory it runs in (required).                                     |
+| `Arg`         | One argument per line; the first is the name of the program (required). |
+| `Env`         | One variable per line: `(Name=...,Value=...)`.                       |
+| `Id`          | Wanted ID. The next free one is used when it is taken.               |
+| `RestartSec`  | Seconds before an exited process is started again. Default: 0, but never more than one start per second. |
+| `StopSec`     | Seconds a process gets to end before it is killed. See below.        |
+| `LogMaxSize`  | Size in bytes at which logs are rotated. Default: 0, no limit.       |
+| `LogRotation` | Rotated logs to keep. Default: 1.                                    |
+| `MaxMemory`   | Stored, but not enforced yet.                                        |
+
+### Reloading
+
+Edit `dpal.ini`, look at what would happen, and apply it:
+
 ```bash
-dpal -i procs.ini
+dpal --reload --dry-run
+dpal --reload -a
 ```
 
-3. List all managed processes:
-```bash
-dpal -l -a
+Processes are matched by name:
+
+| In the file                             | What happens                                        |
+| --------------------------------------- | --------------------------------------------------- |
+| Unchanged                               | It goes on, with the same PID.                      |
+| Other `App`, `Dir`, `Arg` or `Env`      | It is changed, and restarted if it runs.            |
+| Other limits, delays or log settings    | They apply at once, without a restart.              |
+| New                                     | It is added, and started with `-a`.                 |
+| Missing                                 | It is stopped, and removed once it has ended.       |
+
+- The whole file is checked first. When something is wrong with it, nothing
+  changes.
+- **Processes that are not in the file are stopped**, including those added with
+  `-c` or `-i` and not saved with `-p` yet. A control process started with
+  `-i procs.ini` has its list there: use `dpal --reload -i procs.ini`.
+- A process that ignores the stop is killed only if it has a `StopSec`.
+- `Id` matters only to new processes; the others keep the one they have.
+- With `-F json` and `csv`, each process comes with a `change`: `add`, `update`,
+  `restart` or `remove`.
+
+### Stopping
+
+A stop sends SIGTERM to the process and to those it has started. By default the
+control process then waits as long as it takes: killing a program that is in the
+middle of something can do harm. With `StopSec` it kills what is left after that
+many seconds.
+
+On Windows a stop sends Ctrl-Break. Many programs cannot be asked to end there,
+so `StopSec` is 10 by default.
+
+A shutdown (`-k`) gives processes at least 16 seconds, or longer if their
+`StopSec` says so. Those that still run afterwards are left behind.
+
+## Library
+
+```c
+#include <dpal.h>
+#include <stdio.h>
+
+int
+main (void)
+{
+  const DPChar *args[] = { "sleep", "5", NULL };
+  DPSpec spec;
+  dpSpecInit (&spec);
+  spec.app = "sleep";
+  spec.dir = ".";
+  spec.args = args;
+
+  DPManager *manager = dpInit (".");
+  DPId id;
+  if (!manager || dpAdd (manager, &spec, &id) != DP_OK
+      || dpStart (manager, id) != DP_OK)
+    {
+      fprintf (stderr, "%s\n",
+               manager ? dpError (manager)->message : "Cannot start");
+      dpDestroy (manager);
+      return 1;
+    }
+
+  while (dpRun (manager, -1))
+    {
+    }
+
+  dpDestroy (manager);
+  return 0;
+}
 ```
 
-4. Create a new process definition:
 ```bash
-dpal -c /usr/bin/nginx -g "daemon off;"
+cc example.c $(pkg-config --cflags --libs dpal)
 ```
 
-5. Start a specific process:
-```bash
-dpal -s nginx
-```
+`DPManager` runs processes within your program, `DPClient` talks to a control
+process, and `DPTail` follows logs. The library never prints: functions return a
+status, and `dpError()` has the details. Everything is described in
+[`dpal.h`](src/lib/inc/dpal.h).
 
-6. Stop all processes:
-```bash
-dpal -t -a
-```
+## Upgrading from 1.x
 
-7. Follow the output of two processes:
-```bash
-dpal -L nginx worker
-```
+Lists of processes, logs, options and the output of `-l` stay as they are.
 
-8. Stop the control process:
-```bash
-dpal -k
-```
+- Before installing 2.0, stop the control process with the old version
+  (`dpal -k`). The two versions cannot talk to each other.
+- Usage errors exit with 2 instead of 1, a missing control process with 3, and
+  an unknown process with 4.
+- `dpal -v` prints one line, such as `dpal 2.0.0`, without the logo.
+- A stop reaches everything a process has started, not just the process itself.
+- The library has a new interface.
 
 ## Contributing
 

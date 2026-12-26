@@ -22,9 +22,10 @@ restart, and persist long-running processes from your terminal.
 - Process persistence across control process restarts.
 - Individual and batch (`-a`) process control.
 - Import/export of process lists via INI files.
-- Per-process memory limits, log rotation, and restart intervals.
+- Per-process log rotation, restart and stop delays.
 - Isolated working directories, so multiple control processes can coexist.
-- Works on macOS and Linux (x64, arm64, armhf).
+- Output for scripts and agents: JSON, CSV or names, and exit codes.
+- Works on macOS, Linux (x64, arm64, armhf) and Windows (x64, arm64).
 
 ## Install
 
@@ -38,17 +39,16 @@ platform, selected automatically. No compiler or build tools are required — se
 
 ### Supported platforms
 
-| OS    | Architectures              |
-| ----- | -------------------------- |
-| macOS | Intel & Apple Silicon      |
-| Linux | x64, arm64, armhf (ARMv6+) |
-
-Windows is not supported (dpal relies on POSIX process control and SysV IPC).
+| OS      | Architectures              |
+| ------- | -------------------------- |
+| macOS   | Intel & Apple Silicon      |
+| Linux   | x64, arm64, armhf (ARMv6+) |
+| Windows | x64, arm64                 |
 
 ## Quick Start
 
 ```bash
-dpal -C -a &                              # Start the control process.
+dpal -C --detach                          # Start the control process.
 dpal -c /usr/bin/python3 -m http.server   # Add a process.
 dpal -l -a                                # List all processes.
 dpal -s python3                           # Start it by name.
@@ -63,40 +63,44 @@ Run `dpal -h` at any time for full usage.
 ### Control process mode
 
 ```bash
-dpal -C [-D workdir] [-f] [-i procs.ini] [-a]
+dpal -C [-D workdir] [-i procs.ini] [-a] [--detach]
 ```
 
 | Flag | Long           | Meaning                                                |
 | ---- | -------------- | ------------------------------------------------------ |
 | `-C` | `--control`    | Start the control process.                             |
 | `-D` | `--dir`        | Working directory for this control process.            |
-| `-f` | `--force`      | Start even if another one holds the workdir (recovery).|
 | `-i` | `--ini`        | Load a process list from an INI file at startup.       |
 | `-a` | `--auto-start` | Automatically start every process in the list.         |
+|      | `--detach`     | Run in the background; returns once it is ready.       |
 
 ### Command executor mode
 
 ```bash
-dpal [-D workdir] [-f] COMMAND [NAME|ID ...|-a]
+dpal [-D workdir] COMMAND [NAME|ID ...|-a]
 ```
 
 | Flag | Long        | Meaning                                              |
 | ---- | ----------- | ---------------------------------------------------- |
 | `-l` | `--list`    | List processes.                                      |
 | `-s` | `--start`   | Start process(es).                                   |
-| `-t` | `--stop`    | Stop process(es) (SIGTERM).                          |
+| `-t` | `--stop`    | Stop process(es) and what they have started.         |
 | `-r` | `--restart` | Stop and start process(es).                          |
 | `-c` | `--create`  | Add a process from `EXEC [args...]`.                 |
 | `-d` | `--delete`  | Remove process(es) from the list.                    |
 | `-i` | `--import`  | Import a process list from an INI file.              |
 | `-e` | `--export`  | Export the process list to an INI file.              |
+|      | `--reload`  | Apply an edited `dpal.ini`; `--dry-run` previews it. |
 | `-p` | `--persist` | Save the current list so it reloads on next start.   |
 | `-k` | `--kill`    | Shut down the control process and all its processes. |
+| `-L` | `--log`     | Print and follow the logs of process(es).            |
+| `-w` | `--wait`    | With `-s`, `-t`, `-r`, `-k`: wait until it is done.  |
+| `-F` | `--format`  | Output format: `plain`, `json`, `csv` or `one`.      |
 
 ## Configuration
 
 The working directory is resolved in this order: `-D/--dir`, `$DPAL_HOME`,
-`$HOME/.dpal`, then the current directory. Use the same `-D` for the control
+then `.dpal` in the home directory. Use the same `-D` for the control
 process and every command aimed at it.
 
 Process lists use a simple INI format:
@@ -113,6 +117,8 @@ RestartSec=5
 ; Rotate logs at 1 MiB, keeping 3 rotated files.
 LogMaxSize=1048576
 LogRotation=3
+; Kill it when it has not ended 10 seconds after a stop.
+StopSec=10
 ```
 
 ## How this package works
@@ -126,11 +132,13 @@ matching your OS and CPU:
 - `@partoska/dpal-linux-x64`
 - `@partoska/dpal-linux-arm64`
 - `@partoska/dpal-linux-arm` — armhf (ARMv6+)
+- `@partoska/dpal-win32-x64`
+- `@partoska/dpal-win32-arm64`
 
 When you run `dpal`, the launcher resolves the matching binary and, on Node
 22.15 or newer, replaces itself with it (`execve`), so the control process
-owns its PID and receives signals directly. On older Node versions it runs
-the binary as a child, forwarding signals and the exit status.
+owns its PID and receives signals directly. On older Node versions and
+on Windows it runs the binary as a child, forwarding signals and the exit status.
 
 ## Troubleshooting
 
@@ -147,7 +155,7 @@ npm install -g @partoska/dpal
 ### "No control process is running"
 
 Executor commands talk to the control process bound to the working directory.
-Make sure one is running (`dpal -C &`) and that both use the same `-D` or
+Make sure one is running (`dpal -C --detach`) and that both use the same `-D` or
 `$DPAL_HOME`.
 
 ## License

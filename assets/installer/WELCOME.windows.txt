@@ -1,0 +1,11 @@
+Daemon Pal (dpal)
+
+This installer will place the dpal command-line tool and the libdpal
+library with its headers on your Windows system, and can add dpal to
+your PATH, so that it is available in Command Prompt and PowerShell.
+
+Daemon Pal is a compact tool for process management. A control process
+starts other processes, restarts them when they exit and keeps their
+logs, and short commands tell it what to do.
+
+After installation, run "dpal -h" in a terminal to get started.

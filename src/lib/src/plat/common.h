@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -26,83 +26,153 @@
  * You can contact the author(s) via email at ask <at> partoska.com.
  */
 
-#ifndef _PLAT_COMMON_H_
-#define _PLAT_COMMON_H_
+/* Memory and strings; the same on every system. */
+
+#ifndef DP_PLAT_COMMON_H
+#define DP_PLAT_COMMON_H
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "dpaltypes.h"
+#include "dptypes.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Macros - Internal
+ * Declarations - Memory
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#ifndef NULL
-#define NULL ((void *)0)
-#endif
-
-#ifndef TRUE
-#define TRUE (1)
-#endif
-
-#ifndef FALSE
-#define FALSE (0)
-#endif
-
-#ifndef UNUSED
-#define UNUSED(x) (void)(x)
-#endif
-
-#ifndef MAX
-#define MAX(a, b) (((a) > (b)) ? (a) : (b))
-#endif
-
-#ifndef MIN
-#define MIN(a, b) (((a) < (b)) ? (a) : (b))
-#endif
-
-#ifndef SIZEOF
-#define SIZEOF(t) (sizeof (t))
-#endif
-
-#ifndef CHARSMAX
-#define CHARSMAX(a) (SIZEOF (a) - 1)
-#endif
-
-#ifndef OFFSETOF
 /**
- * Computes the offset of a member within the struct.
+ * Allocates zeroed memory; release it with dpMemFree().
+ *
+ * @param size Number of bytes; 0 still gives a valid, unique block.
+ * @return New block, or NULL when out of memory.
  */
-#define OFFSETOF(s, m) ((DPSize)((DPChar *)&((s *)0)->m - (DPChar *)0))
-#endif
+DPVoid *dpMemZalloc (DPSize size);
 
-#ifndef COUNTOF
 /**
- * Gets the count of elements for statically sized arrays.
+ * Resizes a block, keeping its contents up to the smaller size; bytes
+ * beyond the old size are uninitialized.
+ *
+ * @param ptr  Block to resize, or NULL for a new one.
+ * @param size New size in bytes; 0 still gives a valid, unique block.
+ * @return Resized block, possibly moved, or NULL when out of memory; ptr
+ *         then stays valid and unchanged.
  */
-#define COUNTOF(a)                                                            \
-  ((SIZEOF (a) / SIZEOF (0 [a])) / ((DPSize)(!(SIZEOF (a) % SIZEOF (0 [a])))))
-#endif
+DPVoid *dpMemRealloc (DPVoid *ptr, DPSize size);
 
-#ifndef COMPILE_ASSERT
 /**
- * Validates at compile time that the predicate is true without generating
- * code. It can be used at any point in a source file where typedef is legal.
+ * Releases a block. Accepts NULL.
  *
- * On success, compilation proceeds normally.
- *
- * On failure, attempts to typedef an array type of negative size.
- *
- * @param expr The expression to test. It must evaluate to something that can
- * be coerced to a normal C boolean.
+ * @param ptr Block to release.
  */
-#define COMPILE_ASSERT(expr) _DP_COMPILE_ASSERT (expr, __LINE__)
+DPVoid dpMemFree (DPVoid *ptr);
 
-#define _DP_JOIN(a, b) a##b
-#define _DP_COMPILE_ASSERT(expr, line)                                        \
-  typedef char _DP_JOIN (assertion_failed_, line)[2 * !!(expr)-1]
-#endif
+/**
+ * Copies bytes between blocks, which may overlap.
+ *
+ * @param dst  Destination, at least size bytes.
+ * @param src  Source, at least size bytes.
+ * @param size Number of bytes.
+ */
+DPVoid dpMemMove (DPVoid *dst, const DPVoid *src, DPSize size);
+
+/**
+ * Finds the first occurrence of a byte.
+ *
+ * @param ptr  Block to search.
+ * @param c    Byte to find.
+ * @param size Number of bytes to search.
+ * @return Pointer to the byte, or NULL when there is none.
+ */
+DPVoid *dpMemFind (const DPVoid *ptr, DPChar c, DPSize size);
+
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+ * Declarations - Strings
+ * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+/**
+ * Measures a string.
+ *
+ * @param str NUL-terminated string.
+ * @return Number of bytes before the terminating NUL.
+ */
+DPSize dpStrLen (const DPChar *str);
+
+/**
+ * Tells whether two strings are the same.
+ *
+ * @param a NUL-terminated string.
+ * @param b NUL-terminated string.
+ * @return DP_TRUE when equal, byte by byte.
+ */
+DPBool dpStrEqual (const DPChar *a, const DPChar *b);
+
+/**
+ * Tells whether a string starts with another one.
+ *
+ * @param str    NUL-terminated string.
+ * @param prefix NUL-terminated start to look for.
+ * @return DP_TRUE when it does.
+ */
+DPBool dpStrStarts (const DPChar *str, const DPChar *prefix);
+
+/**
+ * Finds the first occurrence of a character.
+ *
+ * @param str NUL-terminated string to search.
+ * @param c   Character to find; '\0' finds the terminator.
+ * @return Pointer into str at the first c, or NULL when there is none.
+ */
+DPChar *dpStrFind (const DPChar *str, DPChar c);
+
+/**
+ * Finds the first occurrence of any character from a set.
+ *
+ * @param str NUL-terminated string to search.
+ * @param set NUL-terminated characters to find.
+ * @return Pointer into str at the first match, or NULL when there is none.
+ */
+DPChar *dpStrFindAny (const DPChar *str, const DPChar *set);
+
+/**
+ * Copies a string into a new one; release it with dpMemFree().
+ *
+ * @param str NUL-terminated string.
+ * @return New string, or NULL when out of memory.
+ */
+DPChar *dpStrDup (const DPChar *str);
+
+/**
+ * Reads the decimal number a string starts with, as strtoull() does.
+ *
+ * @param str NUL-terminated string.
+ * @param end Receives the first character after the number, unless NULL.
+ * @return The number, 0 when there is none, or the largest DPQword when it
+ *         does not fit.
+ */
+DPQword dpStrToNum (const DPChar *str, const DPChar **end);
+
+/**
+ * Formats into a buffer like snprintf(), truncating to fit.
+ *
+ * @param dst  Buffer; always NUL-terminated when size is not 0.
+ * @param size Capacity of dst in bytes.
+ * @param fmt  printf()-style format.
+ * @param ...  Arguments of fmt.
+ * @return DP_FALSE when the result was truncated.
+ */
+DPBool dpStrFmt (DPChar *dst, DPSize size, const DPChar *fmt, ...)
+    DP_PRINTF (3, 4);
+
+/**
+ * Formats into a buffer like vsnprintf(), as dpStrFmt() does.
+ *
+ * @param dst  Buffer; always NUL-terminated when size is not 0.
+ * @param size Capacity of dst in bytes.
+ * @param fmt  printf()-style format.
+ * @param args Arguments of fmt.
+ * @return DP_FALSE when the result was truncated.
+ */
+DPBool dpStrFmtV (DPChar *dst, DPSize size, const DPChar *fmt, DPVaList args);
 
 #endif

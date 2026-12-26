@@ -28,12 +28,11 @@
 #
 
 usage() {
-    echo "Usage: $0 [-d [-v]] [-s] [-t] [-j N] [-p] [-h]"
+    echo "Usage: $0 [-d] [-s] [-t] [-j N] [-p] [-h]"
     echo "Options:"
     echo "  -d, --debug         Build in debug mode"
     echo "  -s, --sanitizers    Build with sanitizers"
     echo "  -t, --tests         Build and register unit tests"
-    echo "  -v, --verbose       Verbose debug mode"
     echo "  -j N, --jobs N      Use N parallel jobs"
     echo "  -p, --pack          Create installation package"
     echo "  -h, --help          Show this help"
@@ -42,7 +41,6 @@ usage() {
 BUILD="Release"
 SAN="OFF"
 TESTS="OFF"
-VERBOSE="OFF"
 JOBS="--parallel 1"
 PACK="OFF"
 
@@ -62,10 +60,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         -t|--tests)
             TESTS="ON"
-            shift
-            ;;
-        -v|--verbose)
-            VERBOSE="ON"
             shift
             ;;
         -p|--pack)
@@ -90,11 +84,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-cmake -S . -B ./build -DCMAKE_BUILD_TYPE=${BUILD} -DWITH_SANITIZERS=${SAN} -DWITH_VERBOSE_DEBUG=${VERBOSE} -DWITH_TESTS=${TESTS} -DCMAKE_VERBOSE_MAKEFILE=ON || exit 1
-cmake --build ./build ${JOBS} || exit 1
+cmake -S . -B ./build -DCMAKE_BUILD_TYPE=${BUILD} -DWITH_SANITIZERS=${SAN} -DWITH_TESTS=${TESTS} -DCMAKE_VERBOSE_MAKEFILE=ON || exit 1
+# --config and -C pick the configuration of multi-config generators (Visual
+# Studio, Xcode); single-config ones ignore them.
+cmake --build ./build --config ${BUILD} ${JOBS} || exit 1
 
 if [[ "${PACK}" == "ON" ]]; then
-    cpack --config ./build/CPackConfig.cmake || exit 1
+    cpack --config ./build/CPackConfig.cmake -C ${BUILD} || exit 1
     rm -rf ./_CPack_Packages
 fi
 

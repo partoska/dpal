@@ -1,0 +1,16 @@
+<!--
+  Daemon Pal - Compact user-space tool/library for process management.
+  Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+  Developed by Partoska Laboratory team, <https://lab.partoska.com>
+
+  MIT License, see LICENSE.txt.
+
+  Adds the bin directory of the MSI installation to the system PATH (the
+  NSIS installer asks instead); CM_CP_bin.dpal.exe is the component CPack
+  generates for bin/dpal.exe.
+-->
+<CPackWiXPatch>
+  <CPackWiXFragment Id="CM_CP_bin.dpal.exe">
+    <Environment Id="DpalPath" Name="PATH" Value="[INSTALL_ROOT]bin" Action="set" Part="last" Permanent="no" System="yes"/>
+  </CPackWiXFragment>
+</CPackWiXPatch>

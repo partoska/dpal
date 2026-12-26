@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -26,137 +26,181 @@
  * You can contact the author(s) via email at ask <at> partoska.com.
  */
 
-#ifndef _PLAT_H_
-#define _PLAT_H_
+/* What the command line tool needs from the system. */
+
+#ifndef DPC_PLAT_H
+#define DPC_PLAT_H
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "dpaltypes.h"
-
-#include "plat/common.h"
-#include "plat/types.h"
+#include "dptypes.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Macros
+ * Declarations - Strings and memory
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define DPCNoArgument 0
-#define DPCRequiredArgument 1
-#define DPCOptionalArgument 2
+/**
+ * Measures a string.
+ *
+ * @param str NUL-terminated string.
+ * @return Number of bytes before the terminating NUL.
+ */
+DPSize dpcStrLen (const DPChar *str);
+
+/**
+ * Tells whether two strings are the same.
+ *
+ * @param a NUL-terminated string.
+ * @param b NUL-terminated string.
+ */
+DPBool dpcStrEqual (const DPChar *a, const DPChar *b);
+
+/**
+ * Tells whether two strings start with the same bytes.
+ *
+ * @param a      NUL-terminated string.
+ * @param b      NUL-terminated string.
+ * @param length Number of bytes to compare.
+ */
+DPBool dpcStrEqualN (const DPChar *a, const DPChar *b, DPSize length);
+
+/**
+ * Finds the first occurrence of a character.
+ *
+ * @param str NUL-terminated string to search.
+ * @param c   Character to find.
+ * @return Pointer into str, or NULL when there is none.
+ */
+const DPChar *dpcStrFind (const DPChar *str, DPChar c);
+
+/**
+ * Finds the last component of a path.
+ *
+ * @param path Path to search.
+ * @return Pointer into path after the last separator.
+ */
+const DPChar *dpcPathBase (const DPChar *path);
+
+/**
+ * Reads a string of decimal digits.
+ *
+ * @param str    NUL-terminated string.
+ * @param max    Largest number accepted.
+ * @param number Receives the number.
+ * @return DP_FALSE when it is something else.
+ */
+DPBool dpcStrToNum (const DPChar *str, DPDword max, DPDword *number);
+
+/**
+ * Allocates zeroed memory; release it with dpcMemFree().
+ *
+ * @param count Number of items.
+ * @param size  Size of an item in bytes.
+ * @return New block, or NULL when out of memory.
+ */
+DPVoid *dpcMemZalloc (DPSize count, DPSize size);
+
+/**
+ * Releases memory. Accepts NULL.
+ *
+ * @param ptr Block to release.
+ */
+DPVoid dpcMemFree (DPVoid *ptr);
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Types
+ * Declarations - Output
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-struct DPCOption
-{
-  const DPChar *name;
-  DPInt has_arg;
-  DPInt *flag;
-  DPInt val;
-};
+/**
+ * Prepares standard output and error for UTF-8 text.
+ */
+DPVoid dpcOutputInit (DPVoid);
 
-typedef struct DPCFileStat
-{
-  DPQword dev;
-  DPQword ino;
-  DPQword size;
-} DPCFileStat;
+/**
+ * Gets the arguments of the program in UTF-8.
+ *
+ * @param argc Number of arguments; updated.
+ * @param argv Arguments given to main().
+ * @return Array to use instead of argv.
+ */
+DPChar **dpcArguments (DPInt *argc, DPChar *argv[]);
+
+/**
+ * Prints to standard output.
+ *
+ * @param fmt printf()-style format.
+ * @param ... Arguments of fmt.
+ */
+DPVoid dpcPrint (const DPChar *fmt, ...) DP_PRINTF (1, 2);
+
+/**
+ * Prints to standard error, after what went to standard output.
+ *
+ * @param fmt printf()-style format.
+ * @param ... Arguments of fmt.
+ */
+DPVoid dpcPrintErr (const DPChar *fmt, ...) DP_PRINTF (1, 2);
+
+/**
+ * Writes bytes to standard output.
+ *
+ * @param data Bytes to write.
+ * @param size Number of bytes.
+ */
+DPVoid dpcWrite (const DPChar *data, DPSize size);
+
+/**
+ * Hands over what was printed.
+ *
+ * @return DP_FALSE when standard output does not take it.
+ */
+DPBool dpcFlush (DPVoid);
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Declarations
+ * Declarations - Process
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-// ===============================================================
-// Alloc
-// ===============================================================
+/**
+ * Suspends the program.
+ *
+ * @param msec Milliseconds to wait.
+ */
+DPVoid dpcSleep (DPDword msec);
 
-DP_API void *dpcCalloc (DPSize nitems, DPSize n);
-DP_API void *dpcRealloc (void *ptr, DPSize n);
-DP_API void dpcFree (void *ptr);
+/**
+ * Gets the current directory.
+ *
+ * @param out  Receives the path.
+ * @param size Capacity of out in bytes.
+ * @return DP_FALSE when it is unknown or does not fit.
+ */
+DPBool dpcCurrentDir (DPChar *out, DPSize size);
 
-// ===============================================================
-// Strings
-// ===============================================================
+/**
+ * Sets what to do when the user or the system asks the program to end.
+ * Also keeps it running when nobody reads its output anymore.
+ *
+ * @param handler Function to call, in a signal handler or another thread.
+ */
+DPVoid dpcOnInterrupt (DPVoid (*handler) (DPVoid));
 
-DP_API void *dpcMemcpy (void *restrict dst, const void *restrict src,
-                        DPSize n);
-DP_API void *dpcMemset (void *dst, DPInt c, DPSize n);
-DP_API DPSize dpcStrlen (const DPChar *src);
-DP_API DPSize dpcStrnlen (const DPChar *src, DPSize max);
-DP_API DPChar *dpcStrncpy (DPChar *dst, const DPChar *src, DPSize n);
-DP_API DPChar *dpcStrndup (const DPChar *src, DPSize n);
-DP_API DPChar *dpcStrncat (DPChar *dst, const DPChar *src, DPSize n);
-DP_API DPInt dpcStrcmp (const DPChar *src1, const DPChar *src2);
-DP_API DPInt dpcAtoi (const DPChar *num);
-DP_API DPChar *dpcBasename (DPChar *path);
-DP_API DPChar *dpcItoa10 (DPInt num, DPChar *str);
+/**
+ * Continues in the background. The program in the foreground waits for
+ * dpcDetachReady() or the end of the one in the background, and exits with
+ * its result; it does not return.
+ *
+ * @param argc Arguments of the program.
+ * @param argv Arguments of the program.
+ * @return DP_FALSE when it is impossible.
+ */
+DPBool dpcDetach (DPInt argc, DPChar *argv[]);
 
-// ===============================================================
-// Program flow
-// ===============================================================
-
-DP_API void dpcExit (DPInt status);
-DP_API DPDword dpcSleep (DPDword sec);
-DP_API DPInt dpcUSleep (DPDword usec);
-DP_API DPInt dpcSigIntHandler (void (*handler) (DPInt));
-DP_API DPInt dpcSigTermHandler (void (*handler) (DPInt));
-
-// ===============================================================
-// File system
-// ===============================================================
-
-DP_API DPChar *dpcGetcwd (DPChar *dir, DPSize n);
-DP_API DPInt dpcChdir (const DPChar *path);
-DP_API DPBool dpcDirExists (const DPChar *dir);
-DP_API DPBool dpcFileExists (const DPChar *file);
-DP_API DPInt dpcMkdir (const DPChar *path);
-DP_API DPInt dpcUnlink (const DPChar *path);
-DP_API DPChar *dpcRealpath (const DPChar *restrict path,
-                            DPChar *restrict resolved);
-DP_API DPChar *dpcRealpathne (const DPChar *path);
-
-// ===============================================================
-// Files
-// ===============================================================
-
-DP_API DPFd dpcStdout (void);
-DP_API DPFd dpcOpenRead (const DPChar *path);
-DP_API DPSSize dpcRead (DPFd fd, void *dst, DPSize n);
-DP_API DPSSize dpcWrite (DPFd fd, const void *src, DPSize n);
-DP_API DPInt dpcSeek (DPFd fd, DPQword off);
-DP_API DPInt dpcClose (DPFd fd);
-DP_API DPInt dpcStat (const DPChar *path, DPCFileStat *st);
-DP_API DPInt dpcFstat (DPFd fd, DPCFileStat *st);
-
-// ===============================================================
-// Environment
-// ===============================================================
-
-DP_API DPChar *dpcGetenv (const DPChar *name);
-DP_API DPInt dpcPutenv (DPChar *env);
-
-// ===============================================================
-// Command line options
-// ===============================================================
-
-DP_API DPInt dpcGetoptLong (DPInt argc, DPChar *argv[],
-                            const DPChar *optstring,
-                            const struct DPCOption *longopts,
-                            DPInt *longindex);
-DP_API DPChar *dpcOptArg (void);
-DP_API DPInt dpcOptInd (void);
-
-// ===============================================================
-// Messages
-// ===============================================================
-
-DPInt dpcFtok (const DPChar *pathname, DPInt projId);
-DPInt dpcMsgGet (DPInt key, DPBool create, DPBool excl);
-DPInt dpcMsgSnd (DPInt msgid, const void *msgp, DPSize msgsz);
-DPInt dpcMsgRcv (DPInt msgid, void *msgp, DPSize msgsz, DPLong msgtyp);
-DPInt dpcMsgRm (DPInt msgid);
+/**
+ * Lets the program in the foreground go. Output is dropped from now on.
+ * Does nothing without dpcDetach().
+ */
+DPVoid dpcDetachReady (DPVoid);
 
 #endif

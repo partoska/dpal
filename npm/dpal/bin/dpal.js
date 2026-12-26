@@ -39,6 +39,8 @@ const TARGETS = {
   "linux-x64": ["@partoska/dpal-linux-x64", "bin/dpal"],
   "linux-arm64": ["@partoska/dpal-linux-arm64", "bin/dpal"],
   "linux-arm": ["@partoska/dpal-linux-arm", "bin/dpal"],
+  "win32-x64": ["@partoska/dpal-win32-x64", "bin/dpal.exe"],
+  "win32-arm64": ["@partoska/dpal-win32-arm64", "bin/dpal.exe"],
 };
 
 const key = `${process.platform}-${process.arch}`;
@@ -81,9 +83,15 @@ if (typeof process.execve === "function") {
 const child = spawn(binary, args, { stdio: "inherit" });
 
 // Forward termination signals so the wrapper behaves like the binary itself.
-for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2"]) {
+// On Windows Ctrl-C reaches both on its own, and kill() would end the binary
+// before it has stopped its processes; the wrapper just waits for it there.
+const onWindows = process.platform === "win32";
+const signals = onWindows
+  ? ["SIGINT", "SIGBREAK", "SIGHUP"]
+  : ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2"];
+for (const sig of signals) {
   process.on(sig, () => {
-    if (child.exitCode === null && child.signalCode === null) {
+    if (!onWindows && child.exitCode === null && child.signalCode === null) {
       child.kill(sig);
     }
   });

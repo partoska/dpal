@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -26,19 +26,28 @@
  * You can contact the author(s) via email at ask <at> partoska.com.
  */
 
-#ifndef _CTRL_H_
-#define _CTRL_H_
+/* The control process. */
+
+#ifndef DPC_CTRL_H
+#define DPC_CTRL_H
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "dpaltypes.h"
+#include "arg.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Declarations
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-DP_API void dpcCtrl (DPInt argc, DPChar *argv[]);
+/**
+ * Runs the control process until it is asked to end.
+ *
+ * @param args    Parsed arguments.
+ * @param workdir Absolute path of the working directory.
+ * @return Exit code of the program.
+ */
+DPCExit dpcControl (const DPCArgs *args, const DPChar *workdir);
 
 #endif

@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -30,721 +30,455 @@
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "dpaltypes.h"
-
-#include "check.h"
-#include "list.h"
-#include "logger.h"
-#include "msg.h"
+#include "cmd.h"
+#include "log.h"
 #include "plat.h"
-#include "tail.h"
-#include "util.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Macros
+ * Types
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define WAIT_ATTEMPTS (3)
-#define SLOWDOWN_INTERVAL (1)
-#define LINES_DEFAULT (10)
-#define LINES_DIGITS_MAX (6)
-#define NO_FOLLOW_OPT (0x100)
-#define CLEAN_EXIT_WITH_FAIL(id)                                              \
-  {                                                                           \
-    CHECK_POSIX (dpcMsgRm ((id)), "Failed to remove message queue",           \
-                 EXIT_WITH_FAILURE);                                          \
-    DPC_DSLOW ("Removed msg id: %d", (id));                                   \
-    EXIT_WITH_FAILURE                                                         \
-  }
-
-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Types - Private
- * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
-
-typedef DPInt (*DPCInfoHandler) (const DPCMsgProcInfo *info, void *ctx);
-
-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Definitions - Private
- * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
-
-static const struct DPCOption cmdopts[]
-    = { { "dir", DPCRequiredArgument, NULL, 'D' },
-        { "start", DPCNoArgument, NULL, 's' },
-        { "restart", DPCNoArgument, NULL, 'r' },
-        { "stop", DPCNoArgument, NULL, 't' },
-        { "list", DPCNoArgument, NULL, 'l' },
-        { "create", DPCNoArgument, NULL, 'c' },
-        { "delete", DPCNoArgument, NULL, 'd' },
-        { "persist", DPCNoArgument, NULL, 'p' },
-        { "import", DPCRequiredArgument, NULL, 'i' },
-        { "export", DPCRequiredArgument, NULL, 'e' },
-        { "kill", DPCNoArgument, NULL, 'k' },
-        { "log", DPCNoArgument, NULL, 'L' },
-        { "lines", DPCRequiredArgument, NULL, 'n' },
-        { "no-follow", DPCNoArgument, NULL, NO_FOLLOW_OPT },
-        { "all", DPCNoArgument, NULL, 'a' },
-        { "force", DPCNoArgument, NULL, 'f' },
-        { "format", DPCRequiredArgument, NULL, 'F' },
-        { NULL, 0, NULL, 0 } };
-
-static DPInt
-dpcCmdLogAdd (const DPCMsgProcInfo *info, void *ctx)
+/* A command being executed. */
+typedef struct DPCCall
 {
-  DPChar name[CMD_NAME_MAX] = { 0 };
-  dpcStrncpy (name, info->name, CHARSMAX (name));
+  const DPCArgs *args;
+  const DPChar *workdir;
+  DPClient *client;
+  DPCList list;
+  DPCExit result; /* First failure, if any. */
+} DPCCall;
 
-  return dpcTailAdd ((DPCTail *)ctx, name);
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+ * Definitions - Output
+ * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+static DPVoid
+dpcFailCall (DPCCall *call)
+{
+  DPCExit code = dpcReport (call->args->format, dpClientError (call->client));
+  call->result = call->result == DPC_EXIT_OK ? code : call->result;
 }
 
-static DPCStatus
-dpcCmdReplyWait (DPInt recvid, DPCInfoHandler handler, void *ctx)
+/* Tells people what is going on. Other formats are read by programs. */
+static DPVoid
+dpcAnnounce (const DPCCall *call, const DPChar *verb, const DPChar *object,
+             const DPChar *detail)
 {
-  CHECK_GENERIC (handler != NULL, "Missing reply handler",
-                 RETURN_WITH_FAILURE);
-
-  DPCStatus status = DPC_OK;
-  DPDword attempts = 0;
-  while (TRUE)
+  if (call->args->format == DPC_FORMAT_PLAIN)
     {
-      if (attempts >= WAIT_ATTEMPTS)
-        {
-          DPC_WARN ("Reply timeout");
-          status = DPC_EFAIL;
-          break;
-        }
+      dpcPrint ("%s %s%s%s\n", verb, object, detail ? ": " : "",
+                detail ? detail : "");
+      dpcFlush ();
+    }
+}
 
-      // Try to read from queue.
-      DPCMsgAny reply = { .cmd = DPC_CNONE, .data.text = { 0 } };
-      DPInt recv = dpcMsgRcv (recvid, &reply, SIZEOF (reply.data), 0);
-      CHECK_POSIX (recv, "Failed to receive message",
-                   CLEAN_EXIT_WITH_FAIL (recvid));
-      if (recv == 0)
-        {
-          // Throttle the loop.
-          dpcSleep (SLOWDOWN_INTERVAL);
+static const DPChar *
+dpcVerb (DPCCommand command)
+{
+  switch (command)
+    {
+    case DPC_START:
+      return "Start";
+    case DPC_STOP:
+      return "Stop";
+    case DPC_RESTART:
+      return "Restart";
+    case DPC_DELETE:
+      return "Delete";
+    default:
+      return "List";
+    }
+}
 
-          ++attempts;
-          continue;
-        }
+/* Prints the process a command has changed. People have been told before. */
+static DPVoid
+dpcShow (DPCCall *call, const DPInfo *info)
+{
+  if (call->args->command == DPC_LIST
+      || call->args->format != DPC_FORMAT_PLAIN)
+    {
+      dpcListAdd (&call->list, info);
+    }
+}
 
-      DPC_DSLOW ("Received reply: %s", dpcCommandStr (reply.cmd));
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+ * Definitions - Processes
+ * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-      if (reply.cmd == DPC_CREPLY)
-        {
-          if (handler (&reply.data.pinfo, ctx) < 0)
-            {
-              status = DPC_EFAIL;
-            }
-          continue;
-        }
+/* Has the control process change a process, and waits for the result when
+ * asked to. */
+static DPStatus
+dpcChange (DPCCall *call, const DPChar *target, DPInfo *info)
+{
+  DPClient *client = call->client;
+  DPState goal = DP_RUNNING;
+  DPStatus status = DP_OK;
+  switch (call->args->command)
+    {
+    case DPC_DELETE:
+      return dpClientRemove (client, target, info);
+    case DPC_START:
+      status = dpClientStart (client, target, info);
+      break;
+    case DPC_RESTART:
+      status = dpClientRestart (client, target, info);
+      break;
+    default:
+      status = dpClientStop (client, target, info);
+      goal = DP_STOPPED;
+      break;
+    }
 
-      if (reply.cmd == DPC_CERROR)
-        {
-          DPC_ERROR ("%s", reply.data.text);
-          status = DPC_EFAIL;
-          continue;
-        }
+  if (status != DP_OK || !call->args->wait)
+    {
+      return status;
+    }
 
-      if (reply.cmd == DPC_CFINISH)
-        {
-          break;
-        }
+  status
+      = dpClientAwait (client, target, goal, call->args->timeout * 1000, info);
+  if (status == DP_EMISSING && goal == DP_STOPPED
+      && info->state == DP_REMOVING)
+    {
+      // It has ended, and a reload had it removed then.
+      info->state = DP_STOPPED;
+      info->pid = DP_PID_NONE;
 
-      DPC_FATAL ("Unexpected reply");
-      CLEAN_EXIT_WITH_FAIL (recvid)
+      return DP_OK;
     }
 
   return status;
 }
 
-static DPBool
-dpcIsCount (const DPChar *num)
+static DPVoid
+dpcChangeOne (DPCCall *call, const DPChar *target)
 {
-  DPSize len = dpcStrnlen (num, LINES_DIGITS_MAX + 1);
-  if (len == 0 || len > LINES_DIGITS_MAX)
+  DPInfo info;
+  if (dpcChange (call, target, &info) == DP_OK)
     {
-      return FALSE;
+      dpcShow (call, &info);
     }
-
-  for (DPSize i = 0; i < len; ++i)
+  else
     {
-      if (num[i] < '0' || num[i] > '9')
-        {
-          return FALSE;
-        }
+      dpcFailCall (call);
     }
-
-  return TRUE;
 }
 
-static void
-dpcCmdLog (DPCTail *tail, DPSize lines, DPBool follow)
+/* Lists a process, or all of them without a target. */
+static DPVoid
+dpcListSome (DPCCall *call, const DPChar *target)
 {
-  DPInt result = dpcTailStart (tail, lines);
-  if (result == DPC_OK)
+  DPInfoList found;
+  if (dpClientList (call->client, target, &found) != DP_OK)
     {
-      result = dpcTailPoll (tail);
-    }
+      dpcFailCall (call);
 
-  while (result == DPC_OK && follow)
-    {
-      dpcUSleep (TAIL_POLL_INTERVAL);
-
-      result = dpcTailPoll (tail);
-    }
-
-  if (result == DPC_OK)
-    {
-      result = dpcTailFlush (tail);
-    }
-
-  dpcTailDestroy (tail);
-
-  if (result != DPC_OK)
-    {
-      EXIT_WITH_FAILURE
-    }
-
-  EXIT_WITH_SUCCESS
-}
-
-static DPSize
-dpcSerializeArgsSize (const DPChar *dir, DPInt argc, DPChar *argv[])
-{
-  DPSize result = 0;
-
-  // First, store argc.
-  result += SIZEOF (DPInt);
-
-  // Then store each argument with its length.
-  for (DPInt i = 0; i < argc; ++i)
-    {
-      // Length goes first.
-      result += SIZEOF (DPSize);
-
-      // +1 for NULL terminator.
-      DPSize sz = dpcStrlen (argv[i]) + 1;
-      result += sz;
-    }
-
-  // Finally, store the process directory with its length.
-  result += SIZEOF (DPSize) + dpcStrlen (dir) + 1;
-
-  return result;
-}
-
-static void
-dpcSerializeArgs (DPChar *buff, DPSize size, const DPChar *dir, DPInt argc,
-                  DPChar *argv[])
-{
-  DPChar *ptr = buff;
-  DPSize remaining = size;
-
-  // First, store argc.
-  if (remaining < SIZEOF (DPInt))
-    {
       return;
     }
-  dpcMemcpy (ptr, &argc, SIZEOF (DPInt));
-  ptr += SIZEOF (DPInt);
-  remaining -= SIZEOF (DPInt);
 
-  // Then store each argument with its length.
-  for (DPInt i = 0; i < argc; ++i)
+  for (DPSize i = 0; i < found.count; ++i)
     {
-      // +1 for NULL terminator.
-      DPSize sz = dpcStrlen (argv[i]) + 1;
-
-      // Store length.
-      if (remaining < SIZEOF (DPSize))
-        {
-          return;
-        }
-      dpcMemcpy (ptr, &sz, SIZEOF (DPSize));
-      ptr += SIZEOF (DPSize);
-      remaining -= SIZEOF (DPSize);
-
-      // Store string.
-      if (remaining < sz)
-        {
-          return;
-        }
-      dpcMemcpy (ptr, argv[i], sz);
-      ptr += sz;
-      remaining -= sz;
+      dpcShow (call, &found.items[i]);
     }
 
-  // Finally, store the process directory with its length.
-  DPSize sz = dpcStrlen (dir) + 1;
-  if (remaining < SIZEOF (DPSize) + sz)
+  dpInfoListFree (&found);
+}
+
+static DPVoid
+dpcChangeAll (DPCCall *call)
+{
+  DPInfoList found;
+  if (dpClientList (call->client, NULL, &found) != DP_OK)
     {
+      dpcFailCall (call);
+
       return;
     }
-  dpcMemcpy (ptr, &sz, SIZEOF (DPSize));
-  ptr += SIZEOF (DPSize);
-  dpcMemcpy (ptr, dir, sz);
+
+  for (DPSize i = 0; i < found.count; ++i)
+    {
+      // One that is being removed can only be told to hurry up.
+      if (found.items[i].state != DP_REMOVING
+          || call->args->command == DPC_STOP)
+        {
+          dpcChangeOne (call, found.items[i].name);
+        }
+    }
+
+  dpInfoListFree (&found);
+}
+
+static DPVoid
+dpcApplyAll (DPCCall *call)
+{
+  dpcAnnounce (call, dpcVerb (call->args->command), "all processes", NULL);
+
+  if (call->args->command == DPC_LIST)
+    {
+      dpcListSome (call, NULL);
+    }
+  else
+    {
+      dpcChangeAll (call);
+    }
+}
+
+static DPVoid
+dpcApplyEach (DPCCall *call)
+{
+  for (DPInt i = 0; i < call->args->operandCount; ++i)
+    {
+      const DPChar *target = call->args->operands[i];
+      dpcAnnounce (call, dpcVerb (call->args->command), "process", target);
+      if (call->args->command == DPC_LIST)
+        {
+          dpcListSome (call, target);
+        }
+      else
+        {
+          dpcChangeOne (call, target);
+        }
+    }
+}
+
+static DPVoid
+dpcCreate (DPCCall *call)
+{
+  dpcAnnounce (call, "Create", "process", NULL);
+
+  DPChar dir[DP_PATH_MAX];
+  if (!dpcCurrentDir (dir, sizeof (dir)))
+    {
+      dpcPrintErr ("error: Cannot determine current directory\n");
+      call->result = DPC_EXIT_FAILURE;
+
+      return;
+    }
+
+  DPInt count = call->args->operandCount;
+  const DPChar **args = dpcMemZalloc ((DPSize)count + 1, sizeof (*args));
+  if (!args)
+    {
+      dpcPrintErr ("error: Out of memory\n");
+      call->result = DPC_EXIT_FAILURE;
+
+      return;
+    }
+
+  for (DPInt i = 0; i < count; ++i)
+    {
+      args[i] = call->args->operands[i];
+    }
+
+  DPSpec spec;
+  dpSpecInit (&spec);
+  spec.app = args[0];
+  spec.dir = dir;
+  spec.args = args;
+  args[0] = dpcPathBase (args[0]);
+
+  DPInfo info;
+  if (dpClientAdd (call->client, &spec, &info) == DP_OK)
+    {
+      dpcShow (call, &info);
+    }
+  else
+    {
+      dpcFailCall (call);
+    }
+
+  dpcMemFree (args);
+}
+
+/* Reports a process that was to be started by a reload, but was not. */
+static DPVoid
+dpcCheckStart (DPCCall *call, const DPChange *change)
+{
+  DPBool starts
+      = change->kind == DP_CHANGE_ADD || change->kind == DP_CHANGE_RESTART;
+  if (starts && change->info.state == DP_WAITING
+      && change->info.exit == DP_EXIT_START)
+    {
+      dpcReportStart (call->args->format, &change->info);
+      call->result = DPC_EXIT_FAILURE;
+    }
+}
+
+static DPVoid
+dpcReload (DPCCall *call)
+{
+  const DPCArgs *args = call->args;
+  DPDword flags = (args->dryRun ? DP_RELOAD_DRY_RUN : 0)
+                  | (args->all ? DP_RELOAD_START : 0);
+  dpcAnnounce (call, "Reloading", args->path ? "from file" : "process list",
+               args->path);
+
+  DPChangeList changes;
+  if (dpClientReload (call->client, args->path, flags, &changes) != DP_OK)
+    {
+      dpcFailCall (call);
+
+      return;
+    }
+
+  for (DPSize i = 0; i < changes.count; ++i)
+    {
+      dpcListAddChange (&call->list, &changes.items[i], args->dryRun);
+      if (!args->dryRun)
+        {
+          dpcCheckStart (call, &changes.items[i]);
+        }
+    }
+
+  if (changes.count == 0)
+    {
+      dpcAnnounce (call, "Nothing", "to change", NULL);
+    }
+
+  dpChangeListFree (&changes);
 }
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Definitions
+ * Definitions - Logs
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-void
-dpcCmd (DPInt argc, DPChar *argv[])
+static DPVoid
+dpcFollow (DPCCall *call)
 {
-  DPChar workdir[WORKDIR_MAX] = { 0 };
-  DPChar cwd[WORKDIR_MAX] = { 0 };
-  DPCMsgText req = { .cmd = DPC_CNONE, .text = { 0 } };
-  DPChar *arg = req.text;
-  DPBool applyall = FALSE;
-  DPBool force = FALSE;
-  DPSize lines = LINES_DEFAULT;
-  DPBool linesSet = FALSE;
-  DPBool follow = TRUE;
-  DPCTail tail = NULL;
-  DPCList list = { .fmt = DPC_FPLAIN, .count = 0 };
-  DPBool fmtSet = FALSE;
-  DPCStatus status = DPC_OK;
-
-  // Read command line options.
-  DPInt c;
-  while (
-      (c = dpcGetoptLong (argc, argv, "D:srtlcdpi:e:kLn:afF:", cmdopts, NULL))
-      != -1)
+  const DPCArgs *args = call->args;
+  DPInt count = args->all ? 1 : args->operandCount;
+  DPCLog *log = dpcLogInit (call->workdir);
+  if (!log)
     {
-      if (req.cmd != DPC_CNONE && c != 'D' && c != 'a' && c != 'f' && c != 'n'
-          && c != 'F' && c != NO_FOLLOW_OPT)
-        {
-          // Only one command is allowed ...
-          DPC_ERROR ("Too many commands");
+      dpcPrintErr ("error: Out of memory\n");
+      call->result = DPC_EXIT_FAILURE;
 
-          dpcPrintUsage (argv[0]);
-
-          EXIT_WITH_FAILURE
-        }
-
-      DPChar *optarg = NULL;
-      switch (c)
-        {
-        case 'D':
-          optarg = dpcOptArg ();
-          DPC_DSLOW ("Arg: --dir=%s", optarg);
-          dpcStrncpy (workdir, optarg, CHARSMAX (workdir));
-          break;
-
-        case 's':
-          req.cmd = DPC_CSTART;
-          DPC_DSLOW ("Arg: --start");
-          break;
-
-        case 'r':
-          req.cmd = DPC_CRESTART;
-          DPC_DSLOW ("Arg: --restart");
-          break;
-
-        case 't':
-          req.cmd = DPC_CSTOP;
-          DPC_DSLOW ("Arg: --stop");
-          break;
-
-        case 'l':
-          req.cmd = DPC_CLIST;
-          DPC_DSLOW ("Arg: --list");
-          break;
-
-        case 'c':
-          req.cmd = DPC_CCREATE;
-          DPC_DSLOW ("Arg: --create");
-          break;
-
-        case 'd':
-          req.cmd = DPC_CDELETE;
-          DPC_DSLOW ("Arg: --delete");
-          break;
-
-        case 'p':
-          req.cmd = DPC_CPERSIST;
-          DPC_DSLOW ("Arg: --persist");
-          break;
-
-        case 'i':
-          {
-            req.cmd = DPC_CIMPORT;
-            optarg = dpcOptArg ();
-            DPC_DSLOW ("Arg: --import=%s", optarg);
-            DPChar *path = dpcRealpath (optarg, NULL);
-            if (path == NULL)
-              {
-                DPC_ERROR ("Imported file does not exist");
-
-                EXIT_WITH_FAILURE
-              }
-            dpcStrncpy (arg, path, CHARSMAX (req.text));
-            dpcFree (path);
-            break;
-          }
-
-        case 'e':
-          {
-            req.cmd = DPC_CEXPORT;
-            optarg = dpcOptArg ();
-            DPC_DSLOW ("Arg: --export=%s", optarg);
-            DPChar *path = dpcRealpathne (optarg);
-            if (path == NULL)
-              {
-                DPC_ERROR ("Invalid export filepath");
-
-                EXIT_WITH_FAILURE
-              }
-            dpcStrncpy (arg, path, CHARSMAX (req.text));
-            dpcFree (path);
-            break;
-          }
-
-        case 'a':
-          DPC_DSLOW ("Arg: --all");
-          applyall = TRUE;
-          dpcStrncpy (arg, "*", CHARSMAX (req.text));
-          break;
-
-        case 'f':
-          DPC_DSLOW ("Arg: --force");
-          force = TRUE;
-          break;
-
-        case 'k':
-          DPC_DSLOW ("Arg: --kill");
-          req.cmd = DPC_CKILL;
-          break;
-
-        case 'L':
-          DPC_DSLOW ("Arg: --log");
-          req.cmd = DPC_CLOG;
-          break;
-
-        case 'n':
-          optarg = dpcOptArg ();
-          DPC_DSLOW ("Arg: --lines=%s", optarg);
-          if (!dpcIsCount (optarg))
-            {
-              DPC_ERROR ("Invalid number of lines");
-
-              dpcPrintUsage (argv[0]);
-
-              EXIT_WITH_FAILURE
-            }
-          lines = dpcAtoi (optarg);
-          linesSet = TRUE;
-          break;
-
-        case NO_FOLLOW_OPT:
-          DPC_DSLOW ("Arg: --no-follow");
-          follow = FALSE;
-          break;
-
-        case 'F':
-          optarg = dpcOptArg ();
-          DPC_DSLOW ("Arg: --format=%s", optarg);
-          if (dpcListParseFmt (&list.fmt, optarg) != DPC_OK)
-            {
-              DPC_ERROR ("Invalid output format");
-
-              dpcPrintUsage (argv[0]);
-
-              EXIT_WITH_FAILURE
-            }
-          fmtSet = TRUE;
-          break;
-
-        default:
-          DPC_ERROR ("Unknown argument(s)");
-
-          dpcPrintUsage (argv[0]);
-
-          EXIT_WITH_FAILURE
-        }
-
-      if (req.cmd == DPC_CCREATE)
-        {
-          break;
-        }
+      return;
     }
 
-  if (req.cmd == DPC_CNONE)
+  for (DPInt i = 0; i < count; ++i)
     {
-      // No command present ...
-      DPC_ERROR ("Missing command");
-
-      dpcPrintUsage (argv[0]);
-
-      EXIT_WITH_FAILURE
-    }
-
-  if (req.cmd != DPC_CLOG && (linesSet || !follow))
-    {
-      DPC_ERROR ("Options --lines and --no-follow require --log");
-
-      dpcPrintUsage (argv[0]);
-
-      EXIT_WITH_FAILURE
-    }
-
-  if (req.cmd != DPC_CLIST && fmtSet)
-    {
-      DPC_ERROR ("Option --format requires --list");
-
-      dpcPrintUsage (argv[0]);
-
-      EXIT_WITH_FAILURE
-    }
-
-  DPInt idx = dpcOptInd ();
-  if (req.cmd == DPC_CIMPORT || req.cmd == DPC_CEXPORT
-      || req.cmd == DPC_CPERSIST || req.cmd == DPC_CKILL || applyall)
-    {
-      // Options --import=..., --export=..., and --all expect no additional
-      // args.
-      if (idx < argc)
+      DPInfoList found;
+      if (dpClientList (call->client, args->all ? NULL : args->operands[i],
+                        &found)
+          != DP_OK)
         {
-          DPC_ERROR ("Unexpected processes");
-
-          dpcPrintUsage (argv[0]);
-
-          EXIT_WITH_FAILURE
-        }
-    }
-  else if (req.cmd == DPC_CCREATE)
-    {
-      // Create command expects name of the app plus its args.
-      if (idx >= argc)
-        {
-          DPC_ERROR ("Missing process definition");
-
-          dpcPrintUsage (argv[0]);
-
-          EXIT_WITH_FAILURE
+          dpcFailCall (call);
+          continue;
         }
 
-      // The created process runs in the current directory of the caller.
-      if (dpcGetcwd (cwd, SIZEOF (cwd)) == NULL)
+      for (DPSize j = 0; j < found.count; ++j)
         {
-          DPC_ERROR ("Cannot determine current directory");
-
-          EXIT_WITH_FAILURE
+          dpcLogAdd (log, found.items[j].name);
         }
 
-      // Check serialized arg size.
-      const DPSize sz = dpcSerializeArgsSize (cwd, argc - idx, &argv[idx]);
-      if (sz > SIZEOF (req.text))
+      dpInfoListFree (&found);
+    }
+
+  if (call->result == DPC_EXIT_OK)
+    {
+      call->result = dpcLogRun (log, args->lines, !args->noFollow);
+    }
+
+  dpcLogDestroy (log);
+}
+
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+ * Definitions - Public
+ * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+/* Executes a command for the control process as a whole. */
+static DPStatus
+dpcExecuteGlobal (DPCCall *call)
+{
+  const DPCArgs *args = call->args;
+  switch (args->command)
+    {
+    case DPC_IMPORT:
+      dpcAnnounce (call, "Importing", "from file", args->path);
+      return dpClientLoad (call->client, args->path);
+    case DPC_EXPORT:
+      dpcAnnounce (call, "Exporting", "to file", args->path);
+      return dpClientSave (call->client, args->path);
+    case DPC_PERSIST:
+      dpcAnnounce (call, "Persisting", "current processes", NULL);
+      return dpClientSave (call->client, NULL);
+    default:
+      dpcAnnounce (call, "Shutting down", "control process", NULL);
+      return dpClientShutdown (call->client,
+                               args->wait ? args->timeout * 1000 : 0);
+    }
+}
+
+static DPVoid
+dpcExecuteCall (DPCCall *call)
+{
+  switch (call->args->command)
+    {
+    case DPC_LOG:
+      dpcFollow (call);
+      return;
+
+    case DPC_IMPORT:
+    case DPC_EXPORT:
+    case DPC_PERSIST:
+    case DPC_KILL:
+      if (dpcExecuteGlobal (call) != DP_OK)
         {
-          DPC_ERROR ("Process definition is too long");
-
-          dpcPrintUsage (argv[0]);
-
-          EXIT_WITH_FAILURE
+          dpcFailCall (call);
         }
+      return;
+
+    default:
+      break;
+    }
+
+  call->list.changes = call->args->command == DPC_RELOAD;
+  dpcListBegin (&call->list);
+  if (call->args->command == DPC_CREATE)
+    {
+      dpcCreate (call);
+    }
+  else if (call->args->command == DPC_RELOAD)
+    {
+      dpcReload (call);
+    }
+  else if (call->args->all)
+    {
+      dpcApplyAll (call);
     }
   else
     {
-      // Other commands expects at least one target.
-      if (idx >= argc)
-        {
-          DPC_ERROR ("No processes specified");
-
-          dpcPrintUsage (argv[0]);
-
-          EXIT_WITH_FAILURE
-        }
-
-      // Pre-validate argument lengths.
-      DPInt i = idx;
-      while (i < argc)
-        {
-          if (dpcStrlen (argv[i]) > CHARSMAX (req.text))
-            {
-              DPC_ERROR ("Process name too long");
-
-              dpcPrintUsage (argv[0]);
-
-              EXIT_WITH_FAILURE
-            }
-          ++i;
-        }
+      dpcApplyEach (call);
     }
 
-  // Determine and eventually create work directory.
-  dpcPrepareWorkdir (workdir, SIZEOF (workdir));
+  // Also after a failure, so that the output stays well-formed.
+  dpcListEnd (&call->list);
+}
 
-  DPInt recvkey = dpcFtok (workdir, DPC_DS2C);
-  CHECK_POSIX (recvkey, "Failed to obtain ingress message queue key",
-               EXIT_WITH_FAILURE);
-  DPC_DSLOW ("Recv msg key: %d", recvkey);
-
-  DPInt recvid = dpcMsgGet (recvkey, TRUE, !force);
-  CHECK_POSIX (recvid, "Another Daemon Pal command is being processed",
-               EXIT_WITH_FAILURE);
-  DPC_DSLOW ("Recv msg id: %d", recvid);
-
-  if (force)
+DPCExit
+dpcExecute (const DPCArgs *args, const DPChar *workdir)
+{
+  DPCCall call = { .args = args, .workdir = workdir };
+  call.list.format = args->format;
+  call.list.workdir = workdir;
+  call.client = dpClientInit ();
+  if (!call.client)
     {
-      // Remove queue to ensure removal of any hanging messages.
-      CHECK_POSIX (dpcMsgRm ((recvid)), "Failed to remove message queue",
-                   EXIT_WITH_FAILURE);
-      DPC_DSLOW ("Removed msg id: %d", (recvid));
+      dpcPrintErr ("error: Out of memory\n");
 
-      // Get the queue again.
-      recvid = dpcMsgGet (recvkey, TRUE, !force);
-      CHECK_POSIX (recvid, "Another Daemon Pal command is being processed",
-                   EXIT_WITH_FAILURE);
-      DPC_DSLOW ("Recv msg id: %d", recvid);
+      return DPC_EXIT_FAILURE;
     }
 
-  DPInt sendkey = dpcFtok (workdir, DPC_DC2S);
-  CHECK_POSIX (sendkey, "Failed to obtain egress message queue key",
-               CLEAN_EXIT_WITH_FAIL (recvid));
-  DPC_DSLOW ("Send msg key: %d", sendkey);
-
-  DPInt sendid = dpcMsgGet (sendkey, FALSE, FALSE);
-  CHECK_POSIX (sendid, "No Daemon Pal control process is running",
-               CLEAN_EXIT_WITH_FAIL (recvid));
-  DPC_DSLOW ("Send msg id: %d", sendid);
-
-  // The log command only resolves its targets via the list command. Its log
-  // files are followed directly once the reply queue is released.
-  const DPBool logmode = req.cmd == DPC_CLOG;
-  DPCInfoHandler handler = dpcListRow;
-  void *ctx = &list;
-  if (logmode)
+  if (dpClientOpen (call.client, workdir) == DP_OK)
     {
-      req.cmd = DPC_CLIST;
-      handler = dpcCmdLogAdd;
-      ctx = &tail;
-
-      if (dpcTailInit (&tail, workdir, dpcStdout ()) < 0)
-        {
-          CLEAN_EXIT_WITH_FAIL (recvid)
-        }
-    }
-
-  if (req.cmd == DPC_CIMPORT || req.cmd == DPC_CEXPORT
-      || req.cmd == DPC_CPERSIST || req.cmd == DPC_CKILL || applyall)
-    {
-      switch (logmode ? DPC_CLOG : req.cmd)
-        {
-        case DPC_CLOG:
-          // Keep the output clean for the log lines.
-          break;
-
-        case DPC_CLIST:
-          // Keep the output clean for the machine-readable formats.
-          if (list.fmt == DPC_FPLAIN)
-            {
-              DPC_INFO ("%s all processes", dpcCommandStr (req.cmd));
-            }
-          break;
-
-        case DPC_CIMPORT:
-          DPC_INFO ("Importing from file: %s", arg);
-          break;
-
-        case DPC_CEXPORT:
-          DPC_INFO ("Exporting to file: %s", arg);
-          break;
-
-        case DPC_CPERSIST:
-          DPC_INFO ("Persisting current processes", arg);
-          break;
-
-        case DPC_CKILL:
-          DPC_INFO ("Shutting down control process", arg);
-          break;
-
-        default:
-          // Command is applied to all processes.
-          DPC_INFO ("%s all processes", dpcCommandStr (req.cmd));
-          break;
-        }
-
-      if (!logmode)
-        {
-          dpcListHeader (&list);
-        }
-
-      CHECK_POSIX (dpcMsgSnd (sendid, &req, SIZEOF (req.text)),
-                   "Failed to send message", CLEAN_EXIT_WITH_FAIL (recvid));
-
-      status = dpcCmdReplyWait (recvid, handler, ctx);
-    }
-  else if (req.cmd == DPC_CCREATE)
-    {
-      // Length has been already validated.
-      dpcSerializeArgs (arg, SIZEOF (req.text), cwd, argc - idx, &argv[idx]);
-
-      DPC_INFO ("%s process", dpcCommandStr (req.cmd));
-
-      CHECK_POSIX (dpcMsgSnd (sendid, &req, SIZEOF (req.text)),
-                   "Failed to send message", CLEAN_EXIT_WITH_FAIL (recvid));
-
-      status = dpcCmdReplyWait (recvid, handler, ctx);
+      dpcExecuteCall (&call);
     }
   else
     {
-      if (!logmode)
-        {
-          dpcListHeader (&list);
-        }
-
-      while (idx < argc)
-        {
-          // Length has been already validated.
-          dpcStrncpy (arg, argv[idx], CHARSMAX (req.text));
-
-          if (!logmode && list.fmt == DPC_FPLAIN)
-            {
-              DPC_INFO ("%s process: %s", dpcCommandStr (req.cmd), arg);
-            }
-
-          CHECK_POSIX (dpcMsgSnd (sendid, &req, SIZEOF (req.text)),
-                       "Failed to send message",
-                       CLEAN_EXIT_WITH_FAIL (recvid));
-
-          // Keep processing remaining targets, but remember the failure.
-          if (dpcCmdReplyWait (recvid, handler, ctx) != DPC_OK)
-            {
-              status = DPC_EFAIL;
-            }
-
-          ++idx;
-        }
+      dpcFailCall (&call);
     }
 
-  // Close the list even on failure so the output stays well-formed.
-  if (!logmode)
-    {
-      dpcListFooter (&list);
-    }
+  dpClientDestroy (call.client);
 
-  // Remove message queue.
-  CHECK_POSIX (dpcMsgRm ((recvid)), "Failed to remove message queue",
-               EXIT_WITH_FAILURE);
-  DPC_DSLOW ("Removed id: %d", (recvid));
-
-  if (status != DPC_OK)
-    {
-      // The control process reported an error (or did not reply).
-      dpcTailDestroy (&tail);
-
-      EXIT_WITH_FAILURE
-    }
-
-  if (logmode)
-    {
-      // Does not return.
-      dpcCmdLog (&tail, lines, follow);
-    }
-
-  // Do not return. Always exit!
-  EXIT_WITH_SUCCESS
-
-  return;
+  return call.result;
 }

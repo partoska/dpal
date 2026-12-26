@@ -6,8 +6,8 @@ Thank you for your interest in contributing! Here's everything you need to get s
 
 ### Prerequisites
 
-- C99-capable compiler (GCC or Clang)
-- CMake 3.13+
+- C99-capable compiler (GCC, Clang, MinGW-w64 or MSVC)
+- CMake 3.20+
 - Git
 
 ### Building
@@ -29,7 +29,6 @@ cd dpal
 | `-d` | Debug build (includes debug symbols) |
 | `-s` | Enable address and undefined behavior sanitizers |
 | `-t` | Build and register unit tests |
-| `-v` | Verbose debug logging (`DEBUG_SLOW` macro) |
 | `-j N` | Use N parallel build jobs |
 
 ### Running tests
@@ -50,14 +49,15 @@ cd dpal
 
 ## Code Style
 
-- **Standard**: C99 with POSIX extensions (`-D_REENTRANT`)
+- **Standard**: ISO C99. System functions are used in `src/lib/src/plat/` and `src/cli/src/plat_*.c` only.
 - **Formatter**: `clang-format` (GNU style — run it before committing)
 - **Naming**:
-  - Public types: `PascalCase` with `Dp` prefix (e.g., `DpProcDef`, `DpAttr`)
-  - Public functions: `camelCase` with `dp` prefix (e.g., `dpProcReg`, `dpProcStart`)
-  - Macros: `UPPER_SNAKE_CASE` with `DP_` prefix
+  - Public types: `PascalCase` with `DP` prefix (e.g., `DPSpec`, `DPManager`)
+  - Functions: `camelCase` with `dp` prefix (e.g., `dpAdd`, `dpStart`), `dpc` in the command line tool
+  - Macros: `UPPER_SNAKE_CASE` with `DP_` or `DPC_` prefix
+- **Comments**: say why, not what. Public functions are documented in the header.
 - **Warnings**: All warnings are treated as errors (`-Wall -Werror -Wextra`) — fix them, don't suppress them.
-- **Error handling**: Functions return status codes defined in `dpaltypes.h`. Do not `exit()` from library code.
+- **Error handling**: Functions return a `DPStatus` and keep the details in a `DPError`. Library code neither prints nor exits.
 
 ## Adding a Source File
 
@@ -71,10 +71,10 @@ source file, list it in both:
 
 When adding or changing a command-line option, also update:
 
-1. `src/cli/src/util.c` — the built-in help (`dpal -h`)
+1. `src/cli/src/help.c` — the built-in help (`dpal -h`)
 2. `README.md` — the usage sections
 3. `npm/dpal/README.md` — the usage tables
-4. `assets/installer/README.linux.txt` and `assets/installer/README.macos.txt`
+4. `assets/installer/README.*.txt`
 5. `skills/dpal/SKILL.md` — the agent skill
 
 ## Reporting Issues

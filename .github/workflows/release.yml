@@ -48,11 +48,10 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=${GITHUB_REF_NAME#v}
-          CMAKE_VERSION=$(sed -n 's/^project(dpal VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          HEADER_VERSION=$(sed -n 's/^#define DP_VERSION "\([0-9.]*\)"/\1/p' src/lib/inc/dpaltypes.h)
-          echo "tag=${VERSION} cmake=${CMAKE_VERSION} header=${HEADER_VERSION}"
-          if [ "$VERSION" != "$CMAKE_VERSION" ] || [ "$VERSION" != "$HEADER_VERSION" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match CMakeLists.txt (${CMAKE_VERSION}) / dpaltypes.h (${HEADER_VERSION})"
+          HEADER_VERSION=$(sed -n 's/^#define DP_VERSION_[MP][A-Z]* \([0-9]*\).*/\1/p' src/lib/inc/dpal.h | paste -sd. -)
+          echo "tag=${VERSION} header=${HEADER_VERSION}"
+          if [ "$VERSION" != "$HEADER_VERSION" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match dpal.h (${HEADER_VERSION})"
             exit 1
           fi
           node .github/scripts/npm-version.js verify "$VERSION"
@@ -66,7 +65,7 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake rpm
       - name: Configure CMake
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_VERBOSE_DEBUG=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
       - name: Build
         run: cmake --build build --parallel 1
       - name: Package
@@ -76,11 +75,13 @@ jobs:
         with:
           name: dpal_linux_amd64
           path: build/src/cli/dpal
+          retention-days: 7
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
           name: packages_linux_amd64
           path: dist/
+          retention-days: 7
   build-linux-arm64:
     needs: [check-version]
     runs-on: ubuntu-24.04-arm
@@ -90,7 +91,7 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake rpm
       - name: Configure CMake
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_VERBOSE_DEBUG=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
       - name: Build
         run: cmake --build build --parallel 1
       - name: Package
@@ -100,11 +101,13 @@ jobs:
         with:
           name: dpal_linux_arm64
           path: build/src/cli/dpal
+          retention-days: 7
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
           name: packages_linux_arm64
           path: dist/
+          retention-days: 7
   build-linux-armhf:
     needs: [check-version]
     runs-on: ubuntu-24.04-arm
@@ -124,7 +127,7 @@ jobs:
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
                 build-essential cmake
-              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_VERBOSE_DEBUG=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
               cmake --build build --parallel "$(nproc)"
               cpack --config build/CPackConfig.cmake -G "DEB;TGZ"
               chown -R '"$(id -u):$(id -g)"' build dist
@@ -145,11 +148,13 @@ jobs:
         with:
           name: dpal_linux_armhf
           path: build/src/cli/dpal
+          retention-days: 7
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
           name: packages_linux_armhf
           path: dist/
+          retention-days: 7
   build-macos:
     needs: [check-version]
     runs-on: macos-26
@@ -157,7 +162,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Configure CMake
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_VERBOSE_DEBUG=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - name: Build
         run: cmake --build build --parallel 1
       - name: Package
@@ -167,11 +172,125 @@ jobs:
         with:
           name: dpal_darwin_universal
           path: build/src/cli/dpal
+          retention-days: 7
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
           name: packages_darwin_universal
           path: dist/
+          retention-days: 7
+  build-windows-amd64:
+    needs: [check-version]
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          cache: false
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nsis
+      - name: Configure CMake
+        shell: msys2 {0}
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --parallel 1
+      - name: Package (ZIP, NSIS, WiX)
+        shell: msys2 {0}
+        run: |
+          export PATH="$(cygpath "$WIX")/bin:$PATH"
+          cpack --config build/CPackConfig.cmake -G "ZIP;NSIS;WIX"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dpal_windows_amd64
+          path: build/bin/dpal.exe
+          retention-days: 7
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages_windows_amd64
+          path: dist/
+          retention-days: 7
+  build-windows-arm64:
+    needs: [check-version]
+    runs-on: windows-11-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          cache: false
+          update: true
+          install: >-
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-cmake
+            mingw-w64-clang-aarch64-ninja
+      - name: Configure CMake
+        shell: msys2 {0}
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_SANITIZERS=OFF -DWITH_TESTS=OFF -DCMAKE_VERBOSE_MAKEFILE=ON
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --parallel 1
+      - name: Package (ZIP, NSIS)
+        shell: msys2 {0}
+        run: cpack --config build/CPackConfig.cmake -G "ZIP;NSIS"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dpal_windows_arm64
+          path: build/bin/dpal.exe
+          retention-days: 7
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages_windows_arm64
+          path: dist/
+          retention-days: 7
+  # The library for MSVC: libdpal.lib (static, release CRT /MD) with its
+  # headers in a ZIP, without the tool (the MinGW packages carry it).
+  build-windows-msvc:
+    needs: [check-version]
+    runs-on: windows-2025
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            platform: x64
+          - arch: arm64
+            platform: ARM64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Configure CMake
+        shell: bash
+        run: cmake -S . -B build -A ${{ matrix.platform }} -DWITH_CLI=OFF -DWITH_TESTS=OFF
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 1
+      - name: Package (ZIP)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpack --config build/CPackConfig.cmake -C Release -G ZIP
+          files=$(cmake -E tar tf dist/*_msvc.zip)
+          echo "$files"
+          grep -q 'lib/libdpal.lib' <<< "$files"
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages_windows_${{ matrix.arch }}_msvc
+          path: dist/*.zip
+          retention-days: 7
   package-skill:
     needs: [check-version]
     runs-on: ubuntu-24.04
@@ -192,12 +311,14 @@ jobs:
           mkdir -p dist
           ( cd skills && zip -r -X "../dist/dpal_${VERSION}_skill.zip" dpal -x '*/.*' )
           unzip -l "dist/dpal_${VERSION}_skill.zip"
-      # Not named dpal_*, so the npm and Homebrew jobs do not download it.
+      # Not named dpal_*, so the npm, Homebrew and Scoop jobs do not
+      # download it.
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: skill_dpal
           path: dist/dpal_${{ env.VERSION }}_skill.zip
+          retention-days: 7
   release:
     needs:
       [
@@ -206,6 +327,9 @@ jobs:
         build-linux-arm64,
         build-linux-armhf,
         build-macos,
+        build-windows-amd64,
+        build-windows-arm64,
+        build-windows-msvc,
         package-skill,
       ]
     runs-on: ubuntu-24.04
@@ -229,6 +353,8 @@ jobs:
           cp artifacts/dpal_linux_arm64/dpal release/dpal_${VERSION}_linux_arm64
           cp artifacts/dpal_linux_armhf/dpal release/dpal_${VERSION}_linux_armhf
           cp artifacts/dpal_darwin_universal/dpal release/dpal_${VERSION}_darwin_universal
+          cp artifacts/dpal_windows_amd64/dpal.exe release/dpal_${VERSION}_windows_amd64.exe
+          cp artifacts/dpal_windows_arm64/dpal.exe release/dpal_${VERSION}_windows_arm64.exe
           cp artifacts/packages_*/* release/
           cp artifacts/skill_dpal/dpal_${VERSION}_skill.zip release/
           ( cd release && sha256sum * > SHA256SUMS )
@@ -269,20 +395,22 @@ jobs:
         run: |
           set -euo pipefail
           declare -A SRC=(
-            [npm/dpal-darwin]=artifacts/dpal_darwin_universal/dpal
-            [npm/dpal-linux-x64]=artifacts/dpal_linux_amd64/dpal
-            [npm/dpal-linux-arm64]=artifacts/dpal_linux_arm64/dpal
-            [npm/dpal-linux-arm]=artifacts/dpal_linux_armhf/dpal
+            [npm/dpal-darwin/bin/dpal]=artifacts/dpal_darwin_universal/dpal
+            [npm/dpal-linux-x64/bin/dpal]=artifacts/dpal_linux_amd64/dpal
+            [npm/dpal-linux-arm64/bin/dpal]=artifacts/dpal_linux_arm64/dpal
+            [npm/dpal-linux-arm/bin/dpal]=artifacts/dpal_linux_armhf/dpal
+            [npm/dpal-win32-x64/bin/dpal.exe]=artifacts/dpal_windows_amd64/dpal.exe
+            [npm/dpal-win32-arm64/bin/dpal.exe]=artifacts/dpal_windows_arm64/dpal.exe
           )
-          for pkg in "${!SRC[@]}"; do
-            src="${SRC[$pkg]}"
+          for dest in "${!SRC[@]}"; do
+            src="${SRC[$dest]}"
             if [ ! -f "$src" ]; then
               echo "::error::missing expected binary artifact: $src"
               exit 1
             fi
-            mkdir -p "$pkg/bin"
-            cp "$src" "$pkg/bin/dpal"
-            chmod +x "$pkg/bin/dpal"
+            mkdir -p "$(dirname "$dest")"
+            cp "$src" "$dest"
+            chmod +x "$dest"
           done
       - name: Publish packages
         run: |
@@ -290,7 +418,8 @@ jobs:
           # Platform packages first, so the main package's optionalDependencies
           # resolve as soon as it is published. Already-published versions are
           # skipped, which makes re-running this job safe.
-          for d in npm/dpal-darwin npm/dpal-linux-x64 npm/dpal-linux-arm64 npm/dpal-linux-arm npm/dpal; do
+          for d in npm/dpal-darwin npm/dpal-linux-x64 npm/dpal-linux-arm64 npm/dpal-linux-arm \
+                   npm/dpal-win32-x64 npm/dpal-win32-arm64 npm/dpal; do
             name=$(node -p "require('./$d/package.json').name")
             if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
               echo "${name}@${VERSION} already published, skipping"
@@ -341,6 +470,53 @@ jobs:
           git add Formula/dpal.rb
           if git diff --cached --quiet; then
             echo "Formula already up to date"
+            exit 0
+          fi
+          git commit -m "Update dpal to ${GITHUB_REF_NAME}"
+          git push
+  scoop-update:
+    needs: [check-version, release]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      - name: Checkout scoop-bucket
+        uses: actions/checkout@v7
+        with:
+          repository: partoska/scoop-bucket
+          token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+      - name: Download binary artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dpal_windows_*
+          path: artifacts/
+      - name: Update manifest
+        run: |
+          set -euo pipefail
+          SHA256_AMD64=$(sha256sum artifacts/dpal_windows_amd64/dpal.exe | cut -d' ' -f1)
+          SHA256_ARM64=$(sha256sum artifacts/dpal_windows_arm64/dpal.exe | cut -d' ' -f1)
+          node -e '
+            const fs = require("fs");
+            const [version, sha256Amd64, sha256Arm64] = process.argv.slice(1);
+            const base = `https://github.com/partoska/dpal/releases/download/v${version}`;
+            const file = "bucket/dpal.json";
+            const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+            manifest.version = version;
+            manifest.architecture["64bit"].url = `${base}/dpal_${version}_windows_amd64.exe#/dpal.exe`;
+            manifest.architecture["64bit"].hash = sha256Amd64;
+            manifest.architecture["arm64"].url = `${base}/dpal_${version}_windows_arm64.exe#/dpal.exe`;
+            manifest.architecture["arm64"].hash = sha256Arm64;
+            fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+          ' "$VERSION" "$SHA256_AMD64" "$SHA256_ARM64"
+          cat bucket/dpal.json
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "dpal-ops"
+          git config user.email "dpal-ops@users.noreply.github.com"
+          git add bucket/dpal.json
+          if git diff --cached --quiet; then
+            echo "Manifest already up to date"
             exit 0
           fi
           git commit -m "Update dpal to ${GITHUB_REF_NAME}"

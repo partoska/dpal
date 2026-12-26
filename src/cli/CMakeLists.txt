@@ -25,35 +25,26 @@
 # You can contact the author(s) via email at ask <at> partoska.com.
 #
 
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-strict-aliasing -D_REENTRANT -Wall -Werror -Wextra -Werror=return-type -Werror=array-bounds -pedantic")
+# The dpal command line tool, built on the public functions of libdpal only.
 
-set(CMAKE_C_FLAGS_DEBUG "-O0 -g3 -D_DEBUG=1")
-set(CMAKE_C_FLAGS_RELEASE "-Os -g0 -DNDEBUG")
-
-option(WITH_SANITIZERS "Use address and undefined sanitizers")
-
-if(WITH_SANITIZERS)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-omit-frame-pointer -fsanitize=undefined -fsanitize=address -fsanitize=float-cast-overflow -fsanitize-address-use-after-scope -fno-sanitize-recover")
-    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-        # -fsanitize=integer is a Clang-only umbrella; GCC has no equivalent.
-        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=integer")
-    endif()
+if(WIN32)
+    set(DPAL_CLI_PLAT_SRCS src/plat_win32.c)
+else()
+    set(DPAL_CLI_PLAT_SRCS src/plat_posix.c)
 endif()
 
-option(WITH_VERBOSE_DEBUG "Extra verbose mode in Debug build")
+add_executable(dpal-cli
+    src/main.c src/arg.h src/arg.c src/help.h src/help.c
+    src/ctrl.h src/ctrl.c src/cmd.h src/cmd.c src/log.h src/log.c
+    src/out.h src/out.c src/plat.h src/plat.c ${DPAL_CLI_PLAT_SRCS})
+set_target_properties(dpal-cli PROPERTIES OUTPUT_NAME dpal)
+target_compile_options(dpal-cli PRIVATE ${PL_WARNINGS} ${PL_SANITIZERS_STRICT})
+target_link_libraries(dpal-cli PRIVATE dpal)
 
-if(WITH_VERBOSE_DEBUG)
-    set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -DDEBUG_SLOW=1")
+if(WIN32)
+    set(DPAL_ICON "${PROJECT_SOURCE_DIR}/assets/installer/dpal.ico")
+    configure_file(src/dpal.rc.in "${CMAKE_CURRENT_BINARY_DIR}/dpal.rc" @ONLY)
+    target_sources(dpal-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/dpal.rc")
 endif()
 
-add_executable(dpal
-
-    # Platform
-    src/msg.h src/msg.c src/logger.h src/logger.c src/plat.h src/plat.c src/check.h src/check.c
-
-    # Business
-    src/util.h src/util.c src/list.h src/list.c src/tail.h src/tail.c src/ctrl.h src/ctrl.c src/cmd.h src/cmd.c src/entry.c)
-
-target_link_libraries(dpal dplib)
-target_include_directories(dpal PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../lib/inc" "${CMAKE_CURRENT_SOURCE_DIR}/../lib/src")
-install(TARGETS dpal)
+install(TARGETS dpal-cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

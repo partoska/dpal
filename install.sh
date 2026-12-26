@@ -54,6 +54,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-cmake --install ./build ${STRIP} || exit 1
+# Multi-config generators (Visual Studio, Xcode) need the configuration
+# ./build.sh built; it stays in the cache.
+CONFIG=$(sed -n 's/^CMAKE_BUILD_TYPE:[A-Z]*=//p' ./build/CMakeCache.txt 2>/dev/null)
+
+cmake --install ./build --config "${CONFIG:-Release}" ${STRIP} || exit 1
 
 exit 0

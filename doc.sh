@@ -34,7 +34,7 @@ set -euo pipefail
 
 PROJECT_NAME="Daemon Pal"
 PROJECT_BRIEF="Compact user-space tool and library for process management"
-PROJECT_VERSION="1.4.2"
+PROJECT_VERSION="$(sed -n 's/^#define DP_VERSION_[MP][A-Z]* \([0-9]*\).*/\1/p' "$(dirname "$0")/src/lib/inc/dpal.h" | paste -sd. -)"
 PROJECT_LOGO="img/logo-mark_64.png"
 INPUT_DIRS="src/lib/inc src/lib/src"
 OUTPUT_DIR="docs"
@@ -64,14 +64,14 @@ OPTIONS:
     -v, --verbose       Enable verbose output
     -f, --format FORMAT Set output format (html, latex, man, xml) [default: html]
     -o, --output DIR    Set output directory [default: docs]
-    -x, --extra         Generate full documentation (not dpal.h and dpaltypes.h only)
+    -x, --extra         Generate full documentation (not dpal.h and dptypes.h only)
 
 EXAMPLES:
     $0                  Generate HTML documentation
     $0 -c               Clean and regenerate documentation
     $0 -p -v            Generate with private docs and verbose output
     $0 -f latex         Generate LaTeX documentation
-    $0 -a               Generate API-only documentation (dpal.h and dpaltypes.h)
+    $0 -a               Generate API-only documentation (dpal.h and dptypes.h)
 
 EOF
 }
@@ -116,9 +116,9 @@ generate_doxyfile() {
     local input_files
     local strip_path_setting
     if [[ $API_ONLY -eq 1 ]]; then
-        input_files="src/lib/inc/dpal.h src/lib/inc/dpaltypes.h"
+        input_files="src/lib/inc/dpal.h src/lib/inc/dptypes.h"
         strip_path_setting="src/lib/inc/"
-        verbose "API-only mode: Including only dpal.h and dpaltypes.h"
+        verbose "API-only mode: Including only dpal.h and dptypes.h"
     else
         input_files="$(echo $INPUT_DIRS | tr ' ' '\n' | grep -v '^$' | tr '\n' ' ') README.md"
         strip_path_setting=""

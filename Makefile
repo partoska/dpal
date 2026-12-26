@@ -25,92 +25,84 @@
 # You can contact the author(s) via email at ask <at> partoska.com.
 #
 
+# Plain make build of the dpal tool and libdpal, for macOS and Linux without
+# CMake. CMake stays the reference build:
+# keep the sources and flags below in step with it.
+
 # Project configuration.
 PROJECT = dpal
-LIBRARY = dplib
-VERSION = 1.4.2
+LIBRARY = dpal
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
+LIBDIR ?= $(PREFIX)/lib
+INCLUDEDIR ?= $(PREFIX)/include
 
 # Build configuration.
 BUILD_TYPE ?= release
 SANITIZERS ?= 0
-VERBOSE_DEBUG ?= 0
 
 # Directories.
 SRCDIR = src
 BUILDDIR = build
 OBJDIR = $(BUILDDIR)/obj
-BINDIR_BUILD = $(BUILDDIR)
+TESTDIR = test
+TESTBINDIR = $(BUILDDIR)/test
 
 # Compiler configuration.
 CC ?= cc
 AR ?= ar
 ARFLAGS = rcs
-STRIP ?= strip
 
-# Library source files.
-LIB_SRCS = $(SRCDIR)/lib/src/app/proc.c \
-           $(SRCDIR)/lib/src/app/persist.c \
-           $(SRCDIR)/lib/src/bus/init.c \
+# Sources.
+LIB_SRCS = $(SRCDIR)/lib/src/app/client.c \
+           $(SRCDIR)/lib/src/app/manager.c \
+           $(SRCDIR)/lib/src/app/reload.c \
+           $(SRCDIR)/lib/src/app/server.c \
+           $(SRCDIR)/lib/src/app/status.c \
+           $(SRCDIR)/lib/src/app/tail.c \
+           $(SRCDIR)/lib/src/bus/job.c \
            $(SRCDIR)/lib/src/bus/registry.c \
+           $(SRCDIR)/lib/src/bus/wire.c \
+           $(SRCDIR)/lib/src/core/buffer.c \
            $(SRCDIR)/lib/src/core/error.c \
-           $(SRCDIR)/lib/src/core/def.c \
-           $(SRCDIR)/lib/src/core/attr.c \
-           $(SRCDIR)/lib/src/core/info.c \
-           $(SRCDIR)/lib/src/core/log.c \
-           $(SRCDIR)/lib/src/plat/types.c \
+           $(SRCDIR)/lib/src/core/ini.c \
+           $(SRCDIR)/lib/src/core/logfile.c \
+           $(SRCDIR)/lib/src/core/spec.c \
+           $(SRCDIR)/lib/src/core/workdir.c \
            $(SRCDIR)/lib/src/plat/common.c \
-           $(SRCDIR)/lib/src/plat/io.c \
-           $(SRCDIR)/lib/src/plat/logger.c \
-           $(SRCDIR)/lib/src/plat/alloc.c \
-           $(SRCDIR)/lib/src/plat/str.c \
-           $(SRCDIR)/lib/src/plat/env.c \
-           $(SRCDIR)/lib/src/plat/select.c \
-           $(SRCDIR)/lib/src/plat/filesys.c \
-           $(SRCDIR)/lib/src/plat/fork.c \
-           $(SRCDIR)/lib/src/plat/time.c
-
-# CLI source files.
-CLI_SRCS = $(SRCDIR)/cli/src/msg.c \
-           $(SRCDIR)/cli/src/logger.c \
-           $(SRCDIR)/cli/src/plat.c \
-           $(SRCDIR)/cli/src/check.c \
-           $(SRCDIR)/cli/src/util.c \
-           $(SRCDIR)/cli/src/list.c \
-           $(SRCDIR)/cli/src/tail.c \
-           $(SRCDIR)/cli/src/ctrl.c \
+           $(SRCDIR)/lib/src/plat/posix/child.c \
+           $(SRCDIR)/lib/src/plat/posix/link.c \
+           $(SRCDIR)/lib/src/plat/posix/loop.c \
+           $(SRCDIR)/lib/src/plat/posix/posix.c \
+           $(SRCDIR)/lib/src/plat/posix/system.c
+CLI_SRCS = $(SRCDIR)/cli/src/arg.c \
            $(SRCDIR)/cli/src/cmd.c \
-           $(SRCDIR)/cli/src/entry.c
+           $(SRCDIR)/cli/src/ctrl.c \
+           $(SRCDIR)/cli/src/help.c \
+           $(SRCDIR)/cli/src/log.c \
+           $(SRCDIR)/cli/src/main.c \
+           $(SRCDIR)/cli/src/out.c \
+           $(SRCDIR)/cli/src/plat.c \
+           $(SRCDIR)/cli/src/plat_posix.c
+LIB_HDRS = $(SRCDIR)/lib/inc/dptypes.h \
+           $(SRCDIR)/lib/inc/dpal.h
 
 LIB_OBJS = $(LIB_SRCS:$(SRCDIR)/%.c=$(OBJDIR)/%.o)
 CLI_OBJS = $(CLI_SRCS:$(SRCDIR)/%.c=$(OBJDIR)/%.o)
-OBJS = $(LIB_OBJS) $(CLI_OBJS)
-
-# Include directories (PUBLIC includes from dplib propagate to every target).
-INCLUDES = -I$(SRCDIR)/lib/inc \
-           -I$(SRCDIR)/lib/src
+DEPS = $(LIB_OBJS:.o=.d) $(CLI_OBJS:.o=.d)
 
 # Compiler flags.
-CFLAGS_COMMON = -std=gnu99 -D_REENTRANT -fno-strict-aliasing -pedantic \
+CFLAGS_COMMON = -std=c99 -fno-strict-aliasing -pedantic \
                 -Wall -Werror -Wextra -Werror=return-type -Werror=array-bounds
-
 CFLAGS_DEBUG = -O0 -g3 -D_DEBUG=1
 CFLAGS_RELEASE = -Os -g0 -DNDEBUG
 
-# Build type selection.
 ifeq ($(BUILD_TYPE),debug)
     CFLAGS_BUILD = $(CFLAGS_DEBUG)
 else
     CFLAGS_BUILD = $(CFLAGS_RELEASE)
 endif
 
-# Verbose debug flag.
-ifeq ($(VERBOSE_DEBUG),1)
-    CFLAGS_BUILD += -DDEBUG_SLOW=1
-endif
-
-# Sanitizer flags.
 ifeq ($(SANITIZERS),1)
     SANITIZER_FLAGS = -fno-omit-frame-pointer \
                       -fsanitize=undefined \
@@ -118,126 +110,65 @@ ifeq ($(SANITIZERS),1)
                       -fsanitize=float-cast-overflow \
                       -fsanitize-address-use-after-scope \
                       -fno-sanitize-recover
-
-    # Add integer sanitizer for Clang.
-    ifeq ($(shell $(CC) --version 2>/dev/null | grep -i clang),)
-        # No Clang (e.g. GCC) - No integer sanitizer.
-    else
-        # Clang - Add integer sanitizer.
-        SANITIZER_FLAGS += -fsanitize=integer
-    endif
-
     CFLAGS_COMMON += $(SANITIZER_FLAGS)
     LDFLAGS += $(SANITIZER_FLAGS)
 endif
 
-# Automatic header dependency generation.
 DEPFLAGS = -MMD -MP
-
-# Complete CFLAGS.
-CFLAGS = $(CFLAGS_COMMON) $(CFLAGS_BUILD) $(INCLUDES)
+CFLAGS = $(CFLAGS_COMMON) $(CFLAGS_BUILD) -D_GNU_SOURCE \
+         -I$(SRCDIR)/lib/inc -I$(SRCDIR)/lib/src
 
 # Target artifacts.
-LIBTARGET = $(BINDIR_BUILD)/lib$(LIBRARY).a
-TARGET = $(BINDIR_BUILD)/$(PROJECT)
+LIBTARGET = $(BUILDDIR)/lib$(LIBRARY).a
+TARGET = $(BUILDDIR)/$(PROJECT)
+TEST_BINS = $(TESTBINDIR)/test_manager \
+            $(TESTBINDIR)/test_tail
 
-# Test configuration.
-TESTDIR = test
-TESTBINDIR = $(BUILDDIR)/test
-TEST_CFLAGS = $(CFLAGS_COMMON) $(CFLAGS_BUILD) -I$(SRCDIR)/lib/inc
-TEST_BINS = $(TESTBINDIR)/test_simple \
-            $(TESTBINDIR)/test_loop \
-            $(TESTBINDIR)/test_advanced \
-            $(TESTBINDIR)/test_logpath \
-            $(TESTBINDIR)/test_tail \
-            $(TESTBINDIR)/test_list
-
-# CLI unit tests are built directly from the CLI sources.
-TEST_CLI_CFLAGS = $(TEST_CFLAGS) -I$(SRCDIR)/cli/src -I$(SRCDIR)/lib/src
-TEST_CLI_OBJS = $(OBJDIR)/cli/src/plat.o \
-                $(OBJDIR)/cli/src/logger.o \
-                $(OBJDIR)/cli/src/check.o
-
-# Aggregate dependency files.
-DEPS = $(OBJS:.o=.d)
-
-# Phony targets.
 .PHONY: all clean install install-strip uninstall help debug release tests test
 
 # Default target.
 all: $(TARGET)
 
-# Build executable (linked against the static library).
-$(TARGET): $(CLI_OBJS) $(LIBTARGET) | $(BINDIR_BUILD)
+# Executable, linked against the static library.
+$(TARGET): $(CLI_OBJS) $(LIBTARGET)
 	@echo "Linking $(PROJECT)..."
 	$(CC) $(CLI_OBJS) $(LIBTARGET) -o $@ $(LDFLAGS)
 	@echo "Build complete: $@"
 
-# Archive static library (CMake add_library defaults to STATIC).
-$(LIBTARGET): $(LIB_OBJS) | $(BINDIR_BUILD)
-	@echo "Archiving $(LIBRARY)..."
+$(LIBTARGET): $(LIB_OBJS)
+	@echo "Archiving lib$(LIBRARY)..."
 	$(AR) $(ARFLAGS) $@ $(LIB_OBJS)
-	@echo "Library complete: $@"
 
-# Compile source files.
-$(OBJDIR)/%.o: $(SRCDIR)/%.c | $(OBJDIR)
+$(OBJDIR)/%.o: $(SRCDIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "Compiling $<..."
 	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-# Create build directories.
-$(OBJDIR):
-	@mkdir -p $(OBJDIR)
-
-$(BINDIR_BUILD):
-	@mkdir -p $(BINDIR_BUILD)
-
-$(TESTBINDIR):
+$(TESTBINDIR)/%: $(TESTDIR)/%.c $(LIBTARGET)
 	@mkdir -p $(TESTBINDIR)
-
-# Build test binaries (each linked against the static library).
-$(TESTBINDIR)/%: $(TESTDIR)/%.c $(LIBTARGET) | $(TESTBINDIR)
 	@echo "Building test $*..."
-	$(CC) $(TEST_CFLAGS) $< $(LIBTARGET) -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) $< $(LIBTARGET) -o $@ $(LDFLAGS)
 
-$(TESTBINDIR)/test_tail: $(TESTDIR)/test_tail.c $(OBJDIR)/cli/src/tail.o \
-                         $(TEST_CLI_OBJS) $(LIBTARGET) | $(TESTBINDIR)
-	@echo "Building test test_tail..."
-	$(CC) $(TEST_CLI_CFLAGS) $< $(filter %.o,$^) $(LIBTARGET) -o $@ $(LDFLAGS)
-
-$(TESTBINDIR)/test_list: $(TESTDIR)/test_list.c $(OBJDIR)/cli/src/list.o \
-                         $(OBJDIR)/cli/src/util.o $(TEST_CLI_OBJS) \
-                         $(LIBTARGET) | $(TESTBINDIR)
-	@echo "Building test test_list..."
-	$(CC) $(TEST_CLI_CFLAGS) $< $(filter %.o,$^) $(LIBTARGET) -o $@ $(LDFLAGS)
-
-# Clean build artifacts.
 clean:
 	@echo "Cleaning build artifacts..."
 	rm -rf $(BUILDDIR)
-	@echo "Clean complete."
 
-# Install binary.
 install: $(TARGET)
-	@echo "Installing $(PROJECT) to $(BINDIR)..."
-	install -d $(BINDIR)
+	@echo "Installing $(PROJECT) to $(PREFIX)..."
+	install -d $(BINDIR) $(LIBDIR) $(INCLUDEDIR)
 	install -m 755 $(TARGET) $(BINDIR)/$(PROJECT)
-	@echo "Installation complete."
+	install -m 644 $(LIBTARGET) $(LIBDIR)/lib$(LIBRARY).a
+	install -m 644 $(LIB_HDRS) $(INCLUDEDIR)/
 
-# Install and strip binary.
 install-strip: $(TARGET)
-	@echo "Installing $(PROJECT) to $(BINDIR) (stripped)..."
-	install -d $(BINDIR)
-	install -m 755 -s $(TARGET) $(BINDIR)/$(PROJECT)
-	@echo "Installation complete."
+	@$(MAKE) install
+	strip $(BINDIR)/$(PROJECT)
 
-# Uninstall binary.
 uninstall:
-	@echo "Uninstalling $(PROJECT) from $(BINDIR)..."
-	rm -f $(BINDIR)/$(PROJECT)
-	@echo "Uninstall complete."
+	@echo "Uninstalling $(PROJECT) from $(PREFIX)..."
+	rm -f $(BINDIR)/$(PROJECT) $(LIBDIR)/lib$(LIBRARY).a
+	rm -f $(INCLUDEDIR)/dptypes.h $(INCLUDEDIR)/dpal.h
 
-# Convenience targets for build types.
 debug:
 	@$(MAKE) BUILD_TYPE=debug
 
@@ -246,15 +177,17 @@ release:
 
 tests: $(TEST_BINS)
 
+# The library tests write their files into the current directory.
 test: tests $(TARGET)
 	@failed=0; \
 	for t in $(TEST_BINS); do \
-	    $$t || failed=1; \
+	    (cd $(TESTBINDIR) && ./$$(basename $$t)) || failed=1; \
 	done; \
-	bash $(TESTDIR)/test_cli.sh $(TARGET) || failed=1; \
+	for t in cli compat smoke; do \
+	    bash $(TESTDIR)/test_$$t.sh $(TARGET) || failed=1; \
+	done; \
 	if [ $$failed -eq 0 ]; then echo "All tests passed."; else echo "Some tests FAILED."; exit 1; fi
 
-# Help target.
 help:
 	@echo "Makefile for $(PROJECT) - Build targets:"
 	@echo ""
@@ -262,9 +195,9 @@ help:
 	@echo "  make debug                  Build debug version."
 	@echo "  make release                Build release version."
 	@echo "  make clean                  Remove build artifacts."
-	@echo "  make install                Install binary to $(BINDIR)."
-	@echo "  make install-strip          Install and strip binary."
-	@echo "  make uninstall              Remove installed binary."
+	@echo "  make install                Install tool, library and headers to $(PREFIX)."
+	@echo "  make install-strip          Install and strip the tool."
+	@echo "  make uninstall              Remove the installed files."
 	@echo "  make tests                  Build unit test binaries."
 	@echo "  make test                   Build and run unit and CLI tests."
 	@echo "  make help                   Show this help message."
@@ -273,17 +206,7 @@ help:
 	@echo ""
 	@echo "  BUILD_TYPE=release|debug    Build type (default: release)."
 	@echo "  SANITIZERS=0|1              Enable sanitizers (default: 0)."
-	@echo "  VERBOSE_DEBUG=0|1           Enable verbose debug logging (default: 0)."
 	@echo "  PREFIX=/path                Installation prefix (default: /usr/local)."
 	@echo "  CC=compiler                 C compiler (default: cc)."
-	@echo ""
-	@echo "Examples:"
-	@echo ""
-	@echo "  make BUILD_TYPE=debug SANITIZERS=1"
-	@echo "  make BUILD_TYPE=debug VERBOSE_DEBUG=1"
-	@echo "  make PREFIX=/usr install"
-	@echo "  make clean && make"
-	@echo ""
 
-# Include auto-generated header dependencies.
 -include $(DEPS)

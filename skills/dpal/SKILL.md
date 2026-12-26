@@ -1,10 +1,10 @@
 ---
 name: dpal
-description: Use the Daemon Pal (dpal) CLI to manage process lifecycles — start a control process, then add, start, stop, restart, list, delete, import/export, persist, and read the logs of managed processes. Use when the user wants to run, supervise, or script long-running processes with dpal.
+description: Use the Daemon Pal (dpal) CLI to manage process lifecycles — start a control process, then add, start, stop, restart, list, delete, import/export, persist, hot-reload an edited list, and read the logs of managed processes. Use when the user wants to run, supervise, or script long-running processes with dpal.
 license: MIT
 metadata:
   author: Partoska Laboratory
-  version: "1.1.0"
+  version: "2.0.0"
 ---
 
 # Daemon Pal (dpal)
@@ -19,15 +19,15 @@ The usual workflow is: start one control process, then issue executor commands a
 ## Mental model
 
 - A **control process** is scoped to a **working directory**. All executor commands target the control process found via that working directory, so the same `-D` must be used for the daemon and its clients.
-- Working directory is resolved in this order: `-D/--dir` → `$DPAL_HOME` → `$HOME/.dpal` → current directory.
+- Working directory is resolved in this order: `-D/--dir` → `$DPAL_HOME` → `.dpal` in the home directory (`%USERPROFILE%` on Windows).
 - **Processes** are identified by **NAME** or numeric **ID**. Most commands take one or more targets, or `-a/--all`.
-- IPC is via SysV message queues keyed off the working directory. "No control process is running" means no daemon is bound to that workdir.
-- The control process `chdir`s into its working directory. Each child then switches to its own `Dir=` before exec, so a relative `App=` (e.g. `./server`) resolves against `Dir`, and a bare name (e.g. `node`) is looked up on the control process's `PATH`.
+- Several commands may run at the same time; the control process answers them one after another.
+- A relative `Dir=` starts at the working directory of the control process. A relative `App=` with a slash (e.g. `./server`) resolves against `Dir`, and a bare name (e.g. `node`) is looked up on `PATH`, including one set with `Env=`.
 - **IDs** are unique and never clash. An INI entry without `Id=` defaults to `0`. If the requested ID is taken, the lowest free ID ≥ it is used instead. Processes added with `-c` get the highest ID + 1. `-p`/`-e` write the assigned IDs back out, so they stay stable across restarts.
 
 ## Installation
 
-Daemon Pal is available for macOS and Linux (no Windows binaries yet). If the environment cannot run installers, using portable binaries or building from source are the fallbacks.
+Daemon Pal is available for macOS, Linux and Windows. This text describes version 2; check with `dpal --version`. If the environment cannot run installers, using portable binaries or building from source are the fallbacks.
 
 ### Step 1: Install dpal
 
@@ -39,7 +39,14 @@ Homebrew on macOS or Linux (x86_64 / arm64):
 brew install partoska/tap/dpal
 ```
 
-npm on macOS or Linux (x64, arm64, armhf):
+Scoop on Windows:
+
+```powershell
+scoop bucket add partoska https://github.com/partoska/scoop-bucket
+scoop install partoska/dpal
+```
+
+npm on macOS, Linux (x64, arm64, armhf) or Windows (x64, arm64):
 
 ```bash
 npm install -g @partoska/dpal
@@ -71,6 +78,8 @@ Select the installer from `assets[].name`, use its `browser_download_url`, and v
 | Fedora/RHEL amd64 | `dpal_<version>_linux_amd64.rpm` | `dpal_<version>_linux_amd64.tar.gz` or bare `dpal_<version>_linux_amd64` |
 | Fedora/RHEL arm64 | `dpal_<version>_linux_arm64.rpm` | `dpal_<version>_linux_arm64.tar.gz` or bare `dpal_<version>_linux_arm64` |
 | Debian/Ubuntu armhf | `dpal_<version>_linux_armhf.deb` | `dpal_<version>_linux_armhf.tar.gz` or bare `dpal_<version>_linux_armhf` |
+| Windows amd64 | `dpal_<version>_windows_amd64_setup.exe` or `.msi` | `dpal_<version>_windows_amd64.zip` or bare `dpal_<version>_windows_amd64.exe` |
+| Windows arm64 | `dpal_<version>_windows_arm64_setup.exe` | `dpal_<version>_windows_arm64.zip` or bare `dpal_<version>_windows_arm64.exe` |
 
 Use `uname -s` for OS and `uname -m` for CPU architecture. Map `x86_64` to `amd64`; map `aarch64` or `arm64` to `arm64`; map `armv6l` or `armv7l` to `armhf`. On Linux, inspect `/etc/os-release` to choose `.deb` for Debian/Ubuntu-family systems and `.rpm` for Fedora/RHEL-family systems.
 
@@ -125,19 +134,18 @@ Compare the output hash to the asset digest from the release API.
 ### Step 2: Verify the install
 
 ```bash
-dpal -v
+dpal --version
 ```
 
 ## Quick reference
 
 ```
-dpal -C [-D workdir] [-f] [-i procs.ini] [-a]   # start control process (daemon)
-dpal [-D workdir] [-f] COMMAND [targets...|-a]  # send a command to the daemon
-dpal -h                                         # full help
-dpal -v                                         # print version
+dpal -C [-D workdir] [-i procs.ini] [-a] [--detach]   # start the control process
+dpal [-D workdir] COMMAND [-w] [-F json] TARGET...|-a # send it a command
+dpal -h                                               # full help
 ```
 
-Exactly **one** command per executor invocation. `-D`, `-f`, and `-a` are modifiers, not commands.
+Exactly **one** command per invocation. Everything else is a modifier.
 
 ### Control process options (`-C`)
 
@@ -145,42 +153,73 @@ Exactly **one** command per executor invocation. `-D`, `-f`, and `-a` are modifi
 |------|------|---------|
 | `-C` | `--control` | Start the control process (daemon). |
 | `-D` | `--dir` | Working directory for this daemon. |
-| `-f` | `--force` | Start even if another daemon holds the workdir (recovery). |
-| `-i` | `--ini` | Load process list from an INI file at startup (relative paths resolve against the current directory; without `-i`, `<workdir>/dpal.ini` is loaded, created empty if missing). |
-| `-a` | `--auto-start` | Auto-start every process in the loaded list. |
+| `-i` | `--ini` | Load the process list from an INI file (relative paths resolve against the current directory; without `-i`, `<workdir>/dpal.ini` is loaded, created empty if missing). |
+| `-a` | `--auto-start` | Start every process in the loaded list. |
+| | `--detach` | Run in the background. Returns once commands can be executed; if the start fails, prints why and exits non-zero. |
 
-### Executor commands
+### Commands
 
 | Flag | Long | Takes | Meaning |
 |------|------|-------|---------|
 | `-l` | `--list` | targets / `-a` | List processes. |
-| `-s` | `--start` | targets / `-a` | Start process(es). |
-| `-t` | `--stop` | targets / `-a` | Stop process(es) with SIGTERM. |
-| `-r` | `--restart` | targets / `-a` | Stop then start process(es). |
-| `-c` | `--create` | `EXEC [args...]` | Add a new process definition (stopped; start it with `-s`). |
+| `-s` | `--start` | targets / `-a` | Start process(es). Fails if the program cannot be run. Starting a running one is no error. |
+| `-t` | `--stop` | targets / `-a` | Stop process(es) and everything they have started. |
+| `-r` | `--restart` | targets / `-a` | Stop, then start process(es). |
+| `-c` | `--create` | `PROGRAM [args...]` | Add a process (stopped; start it with `-s`). |
 | `-d` | `--delete` | targets / `-a` | Remove stopped process(es) from the list. |
-| `-i` | `--import` | `FILE` | Import a process list from an INI file. |
-| `-e` | `--export` | `FILE` | Export the current process list to an INI file. |
-| `-p` | `--persist` | — | Save current list into workdir so it reloads on next daemon start. |
-| `-k` | `--kill` | — | Shut down the control process (stops all its processes). |
-| `-L` | `--log` | targets / `-a` | Print the last lines of the process logs, then follow them until interrupted. |
+| `-i` | `--import` | `FILE` | Add the processes of an INI file. |
+| | `--reload` | `[-i FILE] [--dry-run] [-a]` | Make the list the same as `<workdir>/dpal.ini` (or `FILE`); unchanged processes keep running. See below. |
+| `-e` | `--export` | `FILE` | Write the process list to an INI file. |
+| `-p` | `--persist` | — | Save the list into the workdir so it reloads on next daemon start. |
+| `-k` | `--kill` | — | Stop all processes and the control process. |
+| `-L` | `--log` | targets / `-a` | Print the last lines of the logs, then follow them until interrupted. |
 
-### Executor modifiers
+### Modifiers
 
 | Flag | Long | Meaning |
 |------|------|---------|
 | `-D` | `--dir` | Working directory of the control process to talk to. |
-| `-f` | `--force` | Run even if another command holds the workdir (recovery). |
 | `-a` | `--all` | Apply the command to all processes instead of named targets. |
-| `-n` | `--lines N` | With `-L`: number of last lines printed from each log (default 10). |
+| `-w` | `--wait` | With `-s`, `-t`, `-r`, `-k`: return only when the processes run or have ended. |
+| | `--timeout SEC` | With `-w`: longest wait (default 30). |
+| `-F` | `--format FMT` | Any command but `-L`: `plain` (default), `json`, `csv`, or `one` (names). |
+| `-n` | `--lines N` | With `-L`: number of last lines from each log (default 10). |
 | | `--no-follow` | With `-L`: print the last lines and exit. |
-| `-F` | `--format FMT` | With `-l`: output format, `plain` (default), `json`, `csv`, or `one`. |
+| `-f` | `--force` | Accepted for compatibility; has no effect. |
 
 ### Exit codes
 
-The executor exits `1` on usage errors, when no control process is running, when the control process reports an error (e.g. `Process not found`, `Cannot remove process`), or when it does not reply. With several targets, every target is still processed, and the exit code is `1` if any of them failed. The control process (`-C`) exits `1` if it cannot start, for example because another daemon holds the workdir or the INI file is missing or invalid.
+| Code | Meaning | What to do |
+|------|---------|------------|
+| 0 | Success | |
+| 1 | Failure, e.g. the program cannot be started, or another daemon holds the workdir | Read stderr |
+| 2 | Invalid arguments | Fix the command line |
+| 3 | No control process is running for this workdir | Start one, or check `-D` |
+| 4 | No such process | `dpal -l -a -F one` prints the names |
+| 5 | `-w` timed out; the command still goes on | Wait longer, or look at `phase` |
 
-### Reading `-l` output
+With several targets every one is processed, and the code is that of the first failure.
+
+### JSON output
+
+Prefer `-F json` when you act on the result. `-l`, `-s`, `-t`, `-r`, `-c` and `-d` print an array of the processes concerned, one object per line:
+
+```
+$ dpal -l -a -F json
+[
+  {"id":1,"name":"api","state":"running","pid":1441,"restarts":0,"phase":"running","uptime":52,"lastExit":null,"stdout":"/home/me/.dpal/log/api-out.log","stderr":"/home/me/.dpal/log/api-err.log"},
+  {"id":2,"name":"job","state":"running","pid":-1,"restarts":6,"phase":"waiting","uptime":0,"lastExit":{"code":1},"stdout":"/home/me/.dpal/log/job-out.log","stderr":"/home/me/.dpal/log/job-err.log"}
+]
+```
+
+- `state` is `running` or `stopped`. `phase` is more exact: `running`, `stopped`, `stopping` (asked to end, still there), `waiting` (exited, will be started again), or `removing` (dropped by a reload, still ending).
+- `pid` is `-1` when there is no process. `uptime` is in seconds. `restarts` counts automatic and manual restarts.
+- `lastExit` is `null` (has not ended yet), `{"code":N}`, `{"signal":N}`, or `{"error":"Cannot run ..."}`.
+- **A crash loop** looks like `restarts` growing, a small `uptime`, and a `lastExit` that is not `null`. Read the log at `stderr` next.
+- Errors go to stderr, one per line: `{"error":"not_found","message":"Process not found: \"web\""}`. Values of `error`: `invalid`, `not_found`, `exists`, `active`, `start`, `syntax`, `taken`, `offline`, `timeout`, `protocol`, `memory`, `system`.
+- The array on stdout stays well-formed even when a target fails. `-i`, `-e`, `-p` and `-k` print nothing on stdout with `-F json`.
+
+### Plain output
 
 ```
 List all processes
@@ -189,26 +228,7 @@ List all processes
    4: sleep            STOPPED  [     -1 ]        0 ↻
 ```
 
-The columns are ID, NAME, state, PID, and restart count (`↻`, which also counts manual `-r` restarts). `RUNNING` with PID `-1` means the process exited and is waiting `RestartSec` before it is respawned. A process that keeps crashing shows a growing `↻` count. `-l` also takes targets (`dpal -l web 3`).
-
-For scripting, use `-F/--format`, which drops the `List ...` status lines and prints only the processes to stdout (errors still go to stderr):
-
-```
-$ dpal -l -a -F json
-[
-  {"id":1,"name":"ticker","state":"running","pid":1441,"restarts":1},
-  {"id":4,"name":"sleep","state":"stopped","pid":-1,"restarts":0}
-]
-$ dpal -l -a -F csv
-id,name,state,pid,restarts
-1,"ticker",running,1441,1
-4,"sleep",stopped,-1,0
-$ dpal -l -a -F one
-ticker
-sleep
-```
-
-The JSON array stays well-formed even when a target is not found (the exit code is still `1`).
+The columns are ID, NAME, state, PID, and restart count. `RUNNING` with PID `-1` means the process exited and is waiting to be started again.
 
 ### Logs
 
@@ -229,12 +249,12 @@ Each line is prefixed with the process name (padded to the longest one) and `|` 
 
 **Start the daemon and auto-start everything from a config:**
 ```bash
-dpal -C -i procs.ini -a &
+dpal -C -i procs.ini -a --detach
 ```
 
 **Use an isolated working directory** (so multiple daemons can coexist):
 ```bash
-dpal -C -D /srv/myapp/.dpal -a &
+dpal -C -D /srv/myapp/.dpal -a --detach
 dpal -D /srv/myapp/.dpal -l -a       # query that specific daemon
 ```
 
@@ -244,7 +264,7 @@ dpal -c /usr/bin/nginx -g "daemon off;"   # everything after EXEC is the new pro
 dpal -s nginx
 ```
 
-The NAME is derived from the basename of EXEC. Characters other than letters, digits, `_` and `-` become `_`, and a non-letter first character becomes `p` (`./srv.sh` → `srv_sh`). On a name collision, `-1`, `-2`, … is appended. The process gets `Dir=` set to the directory you ran `dpal -c` from, and no `Env=` or other attributes. To set those, write an INI file and import it with `-i`, or `-e` export, edit, delete, and re-import.
+The NAME is derived from the basename of EXEC. Characters other than letters, digits, `_` and `-` become `_`, and a non-letter first character becomes `p` (`./srv.sh` → `srv_sh`). On a name collision, `-1`, `-2`, … is appended. The process gets `Dir=` set to the directory you ran `dpal -c` from, and no `Env=` or other attributes. To set those, write an INI file and import it with `-i`, or `-p` persist, edit `<workdir>/dpal.ini`, and `--reload`.
 
 **Inspect, control, and tear down:**
 ```bash
@@ -262,11 +282,37 @@ dpal -p               # persist current list into workdir (survives daemon resta
 dpal -i more.ini      # import additional processes at runtime
 ```
 
-**Recover a stuck daemon/queue:**
+**Start something and be sure that it runs:**
 ```bash
-dpal -C -f &          # force-start, reclaiming the workdir
-dpal -f -l -a         # force a client command past a hung queue
+dpal -s web -w -F json            # exit code 0: it was started
+sleep 2
+dpal -l web -F json               # still "phase":"running" with a growing "uptime"?
+dpal -L web -n 50 --no-follow     # if not, see why
 ```
+
+**Deploy a new version of a program:**
+```bash
+dpal -t web -w && cp build/web /srv/web/ && dpal -s web -w
+```
+
+**After a crash of the control process** just start it again; nothing has to be cleaned up. Processes of the crashed one may still run: look for them before starting their list again.
+
+## Changing a running setup
+
+Edit the INI file, preview, then apply. Do not restart the control process for this.
+
+```bash
+dpal --reload --dry-run -F json   # what would change; does nothing
+dpal --reload -a -F json          # apply, and start new processes
+```
+
+- Processes are matched by name. A changed `App`, `Dir`, `Arg` or `Env` restarts a running process. `RestartSec`, `StopSec`, `LogMaxSize`, `LogRotation` and `MaxMemory` apply without a restart. Everything unchanged keeps its PID.
+- **Processes missing from the file are stopped and removed**, also those added with `-c` or `-i` that were never saved with `-p`. Always run `--dry-run` first, and ask before applying if it shows a `"change":"remove"` the user did not ask for.
+- Use the right file: if the control process was started with `-i procs.ini`, pass `--reload -i procs.ini`. Otherwise `<workdir>/dpal.ini` is used, which may be old or empty.
+- With `-F json` each row ends with `change`: `add`, `update`, `restart` or `remove`. No rows means that nothing changes.
+- A mistake in the file exits with code 1 and changes nothing.
+- It returns at once. Restarts go on in the background; `dpal -l -a -F json` shows them as `stopping`, `removing`, and then `running` or gone.
+- `-p` overwrites `<workdir>/dpal.ini`, comments included. Do not run it between editing and reloading.
 
 ## INI process definition format
 
@@ -289,6 +335,9 @@ LogMaxSize=64
 LogRotation=3
 ; Delay in seconds before restart.
 RestartSec=10
+; Seconds it gets to end after a stop before it is killed, together with
+; everything it has started. Without it, a stop on macOS and Linux waits forever.
+StopSec=5
 
 [printenv]
 App=printenv
@@ -299,17 +348,19 @@ Arg=ENV
 Env=(Name=ENV,Value=STAGE)
 ```
 
-See `example/ecosystem.ini` in the repo for a working sample.
+See `example/ecosystem.posix.ini` (macOS, Linux) and
+`example/ecosystem.win.ini` (Windows) in the repo for working samples.
 
 ## Guidance for the agent
 
-- Before issuing executor commands, confirm a control process is running for the intended workdir; otherwise commands fail with "No Daemon Pal control process is running." Start one with `-C` first.
-- Always pass the **same `-D`** to the daemon and every executor command targeting it.
-- Don't combine two commands in one invocation — it errors with "Too many commands."
-- `-c/--create` consumes the rest of the command line as the new process's `EXEC` and argv; put it last.
-- `-d` refuses to delete a running process ("Cannot remove process"). Stop it with `-t` first.
-- `-p` writes `<workdir>/dpal.ini`. The next control process started without `-i` loads it, and with `-a` auto-starts it.
-- To monitor tasks, poll `dpal -l -a` (state, PID, restart count) and read logs with `dpal -L NAME --no-follow -n N`. Without `--no-follow`, `-L` runs until interrupted, so don't run it in the foreground of a non-interactive shell. Don't assume a command succeeded unless its exit code is `0`.
-- `-k` is destructive (stops all supervised processes and the daemon). `-t -a` stops processes but leaves the daemon up. Confirm intent before running either against a live system.
-- `-f/--force` is a recovery escape hatch (reclaims workdir / clears hung queues); don't use it routinely.
-- Run `dpal -h` to print the authoritative built-in help if flags seem to differ from this summary.
+- Exit code 3 means that no control process runs for this workdir. Start one with `dpal -C --detach` (never `dpal -C` in the foreground of a non-interactive shell: it runs until stopped).
+- Always pass the **same `-D`** to the control process and every command for it.
+- Use one command per invocation, and `-F json` when you evaluate the result.
+- `-s`, `-t` and `-r` return at once by default. Use `-w` when the next step depends on the result. A process that ignores a stop makes `-t -w` end with exit code 5; do not kill it on your own, since somebody left `StopSec` out on purpose. Ask, or suggest `StopSec=`.
+- `-c/--create` consumes the rest of the command line as the program and its arguments; put it last.
+- `-d` refuses to delete a running process (`active`). Stop it with `-t -w` first.
+- `-p` writes `<workdir>/dpal.ini`. The next control process started without `-i` loads it, and with `-a` starts everything in it.
+- `-L` without `--no-follow` runs until interrupted.
+- `-k` is destructive (stops all supervised processes and the control process). `-t -a` stops processes but leaves the control process up. Confirm intent before running either against a live system.
+- `MaxMemory=` is stored, but not enforced yet.
+- Run `dpal -h` for the authoritative built-in help if flags seem to differ from this summary. Version 1 lacks `--reload`, `-w`, `--detach`, `StopSec=` and the exit codes above 1, and allows `-F` with `-l` only.

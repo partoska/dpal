@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -26,87 +26,75 @@
  * You can contact the author(s) via email at ask <at> partoska.com.
  */
 
-#ifndef _CORE_ERROR_H_
-#define _CORE_ERROR_H_
+/* Recording failures, and messages about the work of a manager. */
+
+#ifndef DP_CORE_ERROR_H
+#define DP_CORE_ERROR_H
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "plat/common.h"
+#include "dpal.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Macros
+ * Types
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#define SET_ERROR_RETURN(error, detail)                                       \
-  do                                                                          \
-    {                                                                         \
-      dpSetError ((error), (detail));                                         \
-      return error;                                                           \
-    }                                                                         \
-  while (FALSE)
-
-#define CHECK_REPORT(expr, error)                                             \
-  do                                                                          \
-    {                                                                         \
-      if (!(expr))                                                            \
-        {                                                                     \
-          dpPrintErrorByCode ((error), "Failed condition: " #expr, NULL);     \
-        }                                                                     \
-    }                                                                         \
-  while (FALSE)
-
-#define CHECK_RETURN(expr, error)                                             \
-  do                                                                          \
-    {                                                                         \
-      if (!(expr))                                                            \
-        {                                                                     \
-          DPStatus _status = (error);                                         \
-          dpSetError (_status, "Failed condition: " #expr);                   \
-          return _status;                                                     \
-        }                                                                     \
-    }                                                                         \
-  while (FALSE)
-
-#define CHECK_STATUS_RETURN(status)                                           \
-  do                                                                          \
-    {                                                                         \
-      DPStatus _status = (status);                                            \
-      if (_status != DP_OK)                                                   \
-        {                                                                     \
-          return _status;                                                     \
-        }                                                                     \
-    }                                                                         \
-  while (FALSE)
-
-#define CHECK_STATUS_REPORT(status)                                           \
-  do                                                                          \
-    {                                                                         \
-      DPStatus _status = (status);                                            \
-      if (_status != DP_OK)                                                   \
-        {                                                                     \
-          dpPrintError (NULL);                                                \
-        }                                                                     \
-    }                                                                         \
-  while (FALSE)
-
-#define CHECK_NULL_RETURN(expr) CHECK_RETURN ((expr) != NULL, DP_ENULL)
-#define CHECK_ALLOC_RETURN(ptr) CHECK_RETURN ((ptr) != NULL, DP_EALLOC)
+/** Where messages go. */
+typedef struct DPLogger
+{
+  DPLogFn handler; /**< Function to call, or NULL to drop them. */
+  DPVoid *user;    /**< Passed to handler. */
+} DPLogger;
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Declarations - Public
+ * Declarations
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-DP_API DPStatus dpGetErrorStr (DPChar *err, DPSize sz, DPSize *used);
+/**
+ * Records a failure.
+ *
+ * @param error  Record to fill.
+ * @param status What failed.
+ * @param fmt    printf()-style message.
+ * @param ...    Arguments of fmt.
+ * @return status, for returning it at once.
+ */
+DPStatus dpFail (DPError *error, DPStatus status, const DPChar *fmt, ...)
+    DP_PRINTF (3, 4);
 
-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Declarations - Internal
- * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+/**
+ * Records a failure with a system error code, whose description is appended
+ * to the message.
+ *
+ * @param error  Record to fill.
+ * @param status What failed.
+ * @param code   System error code.
+ * @param fmt    printf()-style message.
+ * @param ...    Arguments of fmt.
+ * @return status, for returning it at once.
+ */
+DPStatus dpFailSys (DPError *error, DPStatus status, DPInt code,
+                    const DPChar *fmt, ...) DP_PRINTF (4, 5);
 
-DP_API DPStatus dpPrintError (const DPChar *prefix);
-DP_API DPStatus dpSetError (DPStatus error, const DPChar *detail);
-DP_API DPStatus dpPrintErrorByCode (DPStatus error, const DPChar *detail,
-                                    const DPChar *prefix);
+/**
+ * Records that memory ran out.
+ *
+ * @param error Record to fill.
+ * @return DP_EMEM, for returning it at once.
+ */
+DPStatus dpFailMem (DPError *error);
+
+/**
+ * Passes on a message.
+ *
+ * @param logger Where to.
+ * @param level  Severity of the message.
+ * @param fmt    printf()-style message without newline.
+ * @param ...    Arguments of fmt.
+ */
+DPVoid dpLog (const DPLogger *logger, DPLogLevel level, const DPChar *fmt, ...)
+    DP_PRINTF (3, 4);
 
 #endif

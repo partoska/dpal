@@ -16,4 +16,4 @@ Use [GitHub's private vulnerability reporting](https://github.com/partoska/dpal/
 
 ## Scope
 
-This tool runs entirely on your local machine and manages processes via SysV message queues. If you find an issue related to privilege escalation, unsafe signal handling, IPC exposure, or insecure process lifecycle management, please report it.
+This tool runs entirely on your local machine and manages processes through a socket (a named pipe on Windows) that only its owner can use. If you find an issue related to privilege escalation, unsafe signal handling, IPC exposure, or insecure process lifecycle management, please report it.

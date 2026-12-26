@@ -46,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake
       - name: Configure CMake
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=ON -DWITH_VERBOSE_DEBUG=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
       - name: Build
         run: cmake --build build --parallel 1
       - name: Run tests
@@ -56,6 +56,14 @@ jobs:
         with:
           name: dpal_linux_amd64
           path: build/src/cli/dpal
+          retention-days: 7
+  build-make:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Build and test with make
+        run: make test
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -64,7 +72,7 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake
       - name: Configure CMake
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=ON -DWITH_VERBOSE_DEBUG=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
       - name: Build
         run: cmake --build build --parallel 1
       - name: Run tests
@@ -74,6 +82,29 @@ jobs:
         with:
           name: dpal_linux_arm64
           path: build/src/cli/dpal
+          retention-days: 7
+  build-linux-shared:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake
+      - name: Configure CMake
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
+      - name: Build
+        run: cmake --build build --parallel 1
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Install and link with pkg-config
+        run: |
+          set -euo pipefail
+          cmake --install build --prefix "$PWD/prefix"
+          export PKG_CONFIG_PATH="$PWD/prefix/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$PWD/prefix/lib"
+          printf '#include <dpal.h>\nint main (void) { DPClient *client = dpClientInit (); dpClientDestroy (client); return client == 0; }\n' > consumer.c
+          cc -std=c99 consumer.c $(pkg-config --cflags --libs dpal) -o consumer
+          ./consumer
   build-linux-armhf:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -92,7 +123,7 @@ jobs:
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
                 build-essential cmake
-              cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=OFF -DWITH_VERBOSE_DEBUG=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=OFF -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
               cmake --build build --parallel "$(nproc)"
               ctest --test-dir build --output-on-failure
               chown -R '"$(id -u):$(id -g)"' build
@@ -109,13 +140,14 @@ jobs:
         with:
           name: dpal_linux_armhf
           path: build/src/cli/dpal
+          retention-days: 7
   build-macos:
     runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Configure CMake
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=ON -DWITH_VERBOSE_DEBUG=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=ON -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - name: Build
         run: cmake --build build --parallel 1
       - name: Run tests
@@ -125,6 +157,109 @@ jobs:
         with:
           name: dpal_darwin_universal
           path: build/src/cli/dpal
+          retention-days: 7
+  build-windows-amd64:
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          cache: false
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nsis
+      - name: Configure CMake
+        shell: msys2 {0}
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=OFF -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --parallel 1
+      - name: Run tests
+        shell: msys2 {0}
+        run: ctest --test-dir build --output-on-failure
+      - name: Try the tool
+        shell: msys2 {0}
+        run: bash test/test_smoke.sh build/bin/dpal.exe
+      # Catches installer problems before a release tag does.
+      - name: Package (ZIP, NSIS, WiX)
+        shell: msys2 {0}
+        run: |
+          export PATH="$(cygpath "$WIX")/bin:$PATH"
+          cpack --config build/CPackConfig.cmake -G "ZIP;NSIS;WIX"
+          ls -l dist
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dpal_windows_amd64
+          path: build/bin/dpal.exe
+          retention-days: 7
+  build-windows-arm64:
+    runs-on: windows-11-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          cache: false
+          update: true
+          install: >-
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-cmake
+            mingw-w64-clang-aarch64-ninja
+      - name: Configure CMake
+        shell: msys2 {0}
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWITH_SANITIZERS=OFF -DWITH_TESTS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --parallel 1
+      - name: Run tests
+        shell: msys2 {0}
+        run: ctest --test-dir build --output-on-failure
+      - name: Try the tool
+        shell: msys2 {0}
+        run: bash test/test_smoke.sh build/bin/dpal.exe
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dpal_windows_arm64
+          path: build/bin/dpal.exe
+          retention-days: 7
+  build-windows-msvc:
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Configure CMake
+        shell: bash
+        run: cmake -S . -B build -A x64 -DWITH_TESTS=ON
+      - name: Build (static)
+        shell: bash
+        run: cmake --build build --config Debug --parallel 1
+      - name: Run tests (static)
+        shell: bash
+        run: ctest --test-dir build -C Debug --output-on-failure
+      - name: Package (static, ZIP)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build --config Release --parallel 1
+          cpack --config build/CPackConfig.cmake -C Release -G ZIP
+          files=$(cmake -E tar tf dist/*_msvc.zip)
+          grep -q 'lib/libdpal.lib' <<< "$files"
+      - name: Build and test (shared)
+        shell: bash
+        run: |
+          cmake -S . -B build-shared -A x64 -DWITH_TESTS=ON -DBUILD_SHARED_LIBS=ON
+          cmake --build build-shared --config Release --parallel 1
+          ctest --test-dir build-shared -C Release --output-on-failure
   build-npm:
     runs-on: ubuntu-24.04
     steps:
@@ -137,10 +272,10 @@ jobs:
           package-manager-cache: false
       - name: Check npm launcher
         run: node --check npm/dpal/bin/dpal.js
-      - name: Verify npm package versions
+      - name: Verify versions
         run: |
           set -euo pipefail
-          VERSION=$(sed -n 's/^project(dpal VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          VERSION=$(sed -n 's/^#define DP_VERSION_[MP][A-Z]* \([0-9]*\).*/\1/p' src/lib/inc/dpal.h | paste -sd. -)
           node .github/scripts/npm-version.js verify "$VERSION"
       - name: Dry-run pack all npm packages
         run: |

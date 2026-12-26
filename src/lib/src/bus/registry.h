@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -26,98 +26,76 @@
  * You can contact the author(s) via email at ask <at> partoska.com.
  */
 
-#ifndef _BUS_REGISTRY_H_
-#define _BUS_REGISTRY_H_
+/* The jobs of a manager, ordered by identifier. */
+
+#ifndef DP_BUS_REGISTRY_H
+#define DP_BUS_REGISTRY_H
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "core/info.h"
-#include "core/log.h"
-#include "plat/common.h"
+#include "bus/job.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Types - Internal
+ * Types
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-typedef DPStatus DPOnVisitErrorCb (DPStatus);
-typedef DPStatus DPRegVisitor (DPId id);
+/** Jobs; all zeros is an empty registry. */
+typedef struct DPRegistry
+{
+  DPJob **jobs; /**< count jobs by identifier. */
+  DPSize count; /**< Number of jobs. */
+} DPRegistry;
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Declarations - Public
+ * Declarations
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
 /**
- * @brief Registers a new process into the process manager.
+ * Destroys all jobs.
  *
- * @param[in,out] id Process identifier assigned during registration. It is
- * possible to provide a positive number (including zero) as a suggestion. If
- * such an identifier is already allocated, the next free identifier higher
- * than the provided one is utilized.
- *
- * @param[in] def Process definition. An internal clone of definition is
- * created during registration. Therefore, the provided structure still must
- * be cleaned up using dpProcDefDestroy() once not needed.
- *
- * @param[in] attr Process attributes. An internal clone of attributes is
- * created during registration. Therefore, the provided structure still must
- * be cleaned up using dpProcAttrDestroy() once not needed.
- *
- * @return On success, the function return 0; on error, it returns a negative
- * error number.
+ * @param registry Registry to empty.
  */
-DP_API DPStatus dpProcReg (DPId *id, const DPProcDef *def,
-                           const DPProcAttr *attr);
-DP_API DPStatus dpProcUnreg (DPId id);
-DP_API DPStatus dpProcGetDef (DPProcDef *def, DPId id);
-DP_API DPStatus dpProcGetAttr (DPProcAttr *attr, DPId id);
-DP_API DPStatus dpProcGetInfo (DPProcInfo *info, DPId id);
-DP_API DPStatus dpProcExists (DPId id);
+DPVoid dpRegistryClear (DPRegistry *registry);
 
 /**
- * @brief Finds the process identifier associated with the given name.
+ * Adds a job with a free identifier, and with a free name when it has none.
  *
- * This function searches for the specified name in the process registry and,
- * if found, returns the associated identifier. If the name is found, the
- * function returns DP_OK. Otherwise, if the name is not found or is invalid,
- * the function returns DP_BREAK. Moreover, if the found parameter is not
- * NULL and the name is found, the associated identifier is stored in the
- * location pointed to by found.
- *
- * @param[out] found Pointer to a DPId where the found process identifier
- * will be stored, if not NULL.
- *
- * @param[in] name The name to search for in the process registry.
- *
- * @return DPStatus DP_OK if the name is found. DP_BREAK if the name is not
- * found or NULL.
- *
- * @note The function will also return DP_BREAK if the system is not properly
- * initialized.
+ * @param registry Registry to add to.
+ * @param host     Environment of the job.
+ * @param spec     What to run; copied.
+ * @param job      Receives the job.
+ * @param error    Receives the details of a failure.
+ * @return DP_OK, DP_EARG, DP_EEXIST or DP_EMEM.
  */
-DP_API DPStatus dpProcFind (DPId *found, const DPChar *name);
-DP_API DPStatus dpProcIter (DPProcIter *iter);
-DP_API DPStatus dpProcIterNext (DPProcIter *iter, DPId *next);
+DPStatus dpRegistryAdd (DPRegistry *registry, const DPHost *host,
+                        const DPSpec *spec, DPJob **job, DPError *error);
 
-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Declarations - Internal
- * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+/**
+ * Destroys a job.
+ *
+ * @param registry Registry to remove from.
+ * @param job      Job in it.
+ */
+DPVoid dpRegistryRemove (DPRegistry *registry, DPJob *job);
 
-DP_API DPStatus dpRegInit (void);
-DP_API DPStatus dpRegDestroy (void);
-DP_API DPStatus dpRegEach (DPRegVisitor visitor, DPOnVisitErrorCb cb);
-DP_API DPStatus dpProcGetProps (DPId id, DPProcDef *def, DPProcAttr *attr,
-                                DPProcInfo *info);
-DP_API DPStatus dpProcRefProps (DPId id, const DPProcDef **def,
-                                const DPProcAttr **attr,
-                                const DPProcInfoEx **info);
-DP_API DPStatus dpProcPtrInfoEx (DPId id, DPProcInfoEx **info);
-DP_API DPStatus dpProcRefInfoEx (DPId id, const DPProcInfoEx **info);
-DP_API DPStatus dpProcPtrLog (DPId id, DPLog **out, DPLog **err);
-DP_API DPStatus dpProcRefLog (DPId id, const DPLog **out, const DPLog **err);
+/**
+ * Finds a job by identifier.
+ *
+ * @param registry Registry to search.
+ * @param id       Identifier.
+ * @return The job, or NULL.
+ */
+DPJob *dpRegistryFindId (const DPRegistry *registry, DPId id);
 
-DP_API DPStatus dpVisitContinueCb (DPStatus error);
-DP_API DPStatus dpVisitBreakCb (DPStatus error);
+/**
+ * Finds a job by name, or by identifier in decimal digits.
+ *
+ * @param registry Registry to search.
+ * @param target   What to find.
+ * @return The job, or NULL.
+ */
+DPJob *dpRegistryFind (const DPRegistry *registry, const DPChar *target);
 
 #endif

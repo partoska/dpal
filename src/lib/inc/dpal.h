@@ -26,18 +26,80 @@
  * You can contact the author(s) via email at ask <at> partoska.com.
  */
 
-#ifndef _DPAL_H_
-#define _DPAL_H_
+/**
+ * @file dpal.h
+ *
+ * Daemon Pal starts processes, restarts them when they exit, and keeps their
+ * output in rotated log files. The library has three parts:
+ *
+ * - DPManager runs processes within the calling program. With dpServe() it
+ *   also takes commands from other programs; that is what `dpal -C` does.
+ * - DPClient sends commands to such a manager in another program.
+ * - DPTail follows the log files of processes.
+ *
+ * The library never prints. Every function that can fail returns a DPStatus,
+ * and dpError(), dpClientError() and dpTailError() tell what went wrong.
+ *
+ * @code
+ *   const DPChar *args[] = { "web", "--port", "8080", NULL };
+ *   DPSpec spec;
+ *   dpSpecInit (&spec);
+ *   spec.name = "web";
+ *   spec.app = "/usr/bin/web";
+ *   spec.dir = "/srv/web";
+ *   spec.args = args;
+ *
+ *   DPManager *manager = dpInit ("/var/lib/example");
+ *   DPId id;
+ *   if (dpAdd (manager, &spec, &id) != DP_OK
+ *       || dpStart (manager, id) != DP_OK)
+ *     {
+ *       fprintf (stderr, "%s\n", dpError (manager)->message);
+ *     }
+ *
+ *   while (dpRun (manager, -1))
+ *     {
+ *     }
+ *   dpDestroy (manager);
+ * @endcode
+ */
+
+#ifndef DPAL_H
+#define DPAL_H
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Includes
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-#include "dpaltypes.h"
+#include "dptypes.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Macros
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+#define DP_VERSION_MAJOR 2
+#define DP_VERSION_MINOR 0
+#define DP_VERSION_PATCH 0
+
+/** Version of libdpal, e.g. "2.0.0". */
+#define DP_VERSION                                                            \
+  DP_XSTR (DP_VERSION_MAJOR)                                                  \
+  "." DP_XSTR (DP_VERSION_MINOR) "." DP_XSTR (DP_VERSION_PATCH)
+
+#define DP_ERROR_MAX (1024)
+#define DP_REASON_MAX (256)
+
+/** Capacity of a process name, with the terminating NUL. */
+#define DP_NAME_MAX (64)
+
+/** Capacity enough for every path the library fills in. */
+#define DP_PATH_MAX (4096)
+
+/** Asks dpAdd() for an identifier above all others. */
+#define DP_ID_ANY (-1)
+
+/** Process identifier of a process that does not run. */
+#define DP_PID_NONE (-1)
 
 #ifdef __cplusplus
 extern "C"
@@ -45,627 +107,701 @@ extern "C"
 #endif
 
   /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
-   * Declarations
+   * Types
+   * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+  /** Result of an operation: DP_OK, or a negative error code. */
+  typedef enum DPStatus
+  {
+    DP_OK = 0, /**< Success. */
+
+    DP_EARG = -1,     /**< Invalid argument. */
+    DP_EMEM = -2,     /**< Out of memory. */
+    DP_ESYS = -3,     /**< System call failed; DPError.code tells which way. */
+    DP_ESYNTAX = -4,  /**< Malformed INI file; DPError.line tells where. */
+    DP_EEXIST = -5,   /**< The name is taken by another process. */
+    DP_EMISSING = -6, /**< No such process. */
+    DP_EACTIVE = -7,  /**< The process has to be stopped first. */
+    DP_ESTART = -8,   /**< The process could not be started. */
+    DP_ETAKEN = -9,   /**< The working directory has a manager already. */
+    DP_EOFFLINE = -10, /**< No control process runs, or it went away. */
+    DP_EPROTO = -11,   /**< The control process speaks another protocol. */
+    DP_ETIMEOUT = -12  /**< Nothing happened in time. */
+  } DPStatus;
+
+  /** Details of the most recent failure. */
+  typedef struct DPError
+  {
+    DPStatus status;              /**< DP_OK until something fails. */
+    DPSize line;                  /**< Offending line of a file, or 0. */
+    DPInt code;                   /**< System error code, or 0. */
+    DPChar message[DP_ERROR_MAX]; /**< Readable, e.g. "Cannot start web:
+                                       No such file or directory". */
+  } DPError;
+
+  /** Identifier of a process: unique, never negative. */
+  typedef DPInt DPId;
+
+  /** What to run and how; prepare it with dpSpecInit(). */
+  typedef struct DPSpec
+  {
+    DPId id;            /**< Wanted identifier, or DP_ID_ANY. When taken, the
+                             next free one above it is used. */
+    const DPChar *name; /**< Unique name: a letter, then letters, digits, _
+                             and -. NULL derives one from app. */
+    const DPChar *app;  /**< Executable. Without a slash it is looked up on
+                             PATH; a relative one starts at dir. */
+    const DPChar *dir;  /**< Directory to run in. A relative one starts at
+                             the working directory of the manager. */
+    const DPChar *const *args; /**< Arguments ending with NULL; the first
+                                    is the program name, as in argv. */
+    const DPChar *const *envs; /**< Variables "NAME=value" ending with NULL,
+                                    added to the environment; or NULL. */
+    DPQword maxMemory;   /**< Memory limit in bytes, 0 for none. Stored, but
+                              not enforced yet. */
+    DPQword logMaxSize;  /**< Size in bytes at which logs rotate, 0 for no
+                              limit. */
+    DPDword logRotation; /**< Rotated logs to keep, up to 255. */
+    DPDword restartSec;  /**< Seconds before an exited process is started
+                              again. */
+    DPDword stopSec;     /**< Seconds a process has to end when asked to,
+                              before it and those it started are killed. 0
+                              for the default: wait forever; 10 seconds on
+                              Windows. */
+  } DPSpec;
+
+  /** What a process is doing. */
+  typedef enum DPState
+  {
+    DP_STOPPED = 0, /**< Not running, and stays so until started. */
+    DP_RUNNING,     /**< Running. */
+    DP_STOPPING,    /**< Asked to end, has not ended yet. */
+    DP_WAITING,     /**< Exited or failed to start; about to be started. */
+    DP_REMOVING     /**< Asked to end by dpReload(), which has removed it from
+                         the list; gone once it has ended. */
+  } DPState;
+
+  /** How a process ended the last time. */
+  typedef enum DPExit
+  {
+    DP_EXIT_NONE = 0, /**< It has not ended yet. */
+    DP_EXIT_CODE,     /**< It exited; DPInfo.code is its exit code. */
+    DP_EXIT_SIGNAL,   /**< A signal ended it; DPInfo.code is its number. On
+                           Windows it is 9 for a process that was killed. */
+    DP_EXIT_START     /**< It did not even start; DPInfo.reason says why, and
+                           DPInfo.code is the system error code. */
+  } DPExit;
+
+  /** Snapshot of a process. */
+  typedef struct DPInfo
+  {
+    DPId id;                      /**< Identifier. */
+    DPChar name[DP_NAME_MAX];     /**< Name. */
+    DPState state;                /**< What it is doing. */
+    DPInt pid;                    /**< System identifier, or DP_PID_NONE. */
+    DPDword restarts;             /**< Times it was started again. */
+    DPQword uptime;               /**< Seconds since the start, 0 when it does
+                                       not run. */
+    DPExit exit;                  /**< How it ended the last time. */
+    DPInt code;                   /**< Exit code, signal or error code. */
+    DPChar reason[DP_REASON_MAX]; /**< Why it failed to start, or "". */
+  } DPInfo;
+
+  /** Processes of dpClientList(); release with dpInfoListFree(). */
+  typedef struct DPInfoList
+  {
+    DPInfo *items; /**< count processes, by identifier. */
+    DPSize count;  /**< Number of processes. */
+  } DPInfoList;
+
+  /** What dpReload() does to a process. */
+  typedef enum DPChangeKind
+  {
+    DP_CHANGE_ADD = 1, /**< Added. */
+    DP_CHANGE_UPDATE,  /**< Changed; it goes on if it runs. */
+    DP_CHANGE_RESTART, /**< Changed and restarted. */
+    DP_CHANGE_REMOVE   /**< Stopped, and removed once it has ended. */
+  } DPChangeKind;
+
+  /** Change made by dpReload(). */
+  typedef struct DPChange
+  {
+    DPChangeKind kind; /**< What is done. */
+    DPInfo info;       /**< The process afterwards; with DP_RELOAD_DRY_RUN as
+                            it is now. */
+  } DPChange;
+
+  /** Changes made by dpReload(); release with dpChangeListFree(). */
+  typedef struct DPChangeList
+  {
+    DPChange *items; /**< count changes: added processes come first, then
+                          removed ones. */
+    DPSize count;    /**< Number of changes. */
+  } DPChangeList;
+
+  /** Options of dpReload(), to be combined with |. */
+  typedef enum DPReloadFlags
+  {
+    DP_RELOAD_DRY_RUN = 1, /**< Only find out what would change. */
+    DP_RELOAD_START = 2    /**< Start added processes. */
+  } DPReloadFlags;
+
+  /** Output of a process; each has a log of its own. */
+  typedef enum DPOutput
+  {
+    DP_STDOUT = 0, /**< Standard output. */
+    DP_STDERR      /**< Standard error. */
+  } DPOutput;
+
+  /** Severity of a message about the work of a manager. */
+  typedef enum DPLogLevel
+  {
+    DP_LOG_INFO = 0, /**< Processes starting, exiting and stopping. */
+    DP_LOG_WARNING   /**< Problems the manager works around. */
+  } DPLogLevel;
+
+  /**
+   * Receives the messages of a manager.
+   *
+   * @param user    Pointer given to dpLogSetHandler().
+   * @param level   Severity of the message.
+   * @param message Text without trailing newline.
+   */
+  typedef DPVoid (*DPLogFn) (DPVoid *user, DPLogLevel level,
+                             const DPChar *message);
+
+  /**
+   * Receives a line of a log from a follower.
+   *
+   * @param user   Pointer given to dpTailInit().
+   * @param name   Name of the process.
+   * @param output Output the line comes from.
+   * @param line   Text without newline; not NUL-terminated.
+   * @param size   Number of bytes.
+   * @return DP_FALSE to give up, e.g. when the line cannot be written.
+   */
+  typedef DPBool (*DPTailFn) (DPVoid *user, const DPChar *name,
+                              DPOutput output, const DPChar *line,
+                              DPSize size);
+
+  /** Opaque manager, from dpInit(); released by dpDestroy(). */
+  typedef struct DPManager DPManager;
+
+  /** Opaque client, from dpClientInit(); released by dpClientDestroy(). */
+  typedef struct DPClient DPClient;
+
+  /** Opaque log follower, from dpTailInit(); released by dpTailDestroy(). */
+  typedef struct DPTail DPTail;
+
+  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+   * Declarations - General
    * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
   /**
-   * @brief Initializes the process manager library.
+   * Describes a status code.
    *
-   * This function must be called before any other library functions. It
-   * initializes internal data structures, allocates resources, and prepares
-   * the process manager for operation.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number. Returns DP_EDOUBLE_INIT if already initialized.
+   * @param status Status to describe.
+   * @return Static, human-readable text.
    */
-  DP_API DPStatus dpInit (void);
-  /**
-   * @brief Processes one tick of the process manager.
-   *
-   * This function handles the core process management lifecycle including:
-   * starting scheduled processes, stopping processes marked for termination,
-   * reading output from running processes, waiting for process exits,
-   * and scheduling restarts for failed processes.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpTick (void);
-  /**
-   * @brief Cleans up and destroys the process manager.
-   *
-   * This function deallocates all resources, closes file descriptors, and
-   * cleans up internal data structures. All registered processes must be
-   * stopped before calling this function.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpDestroy (void);
-  /**
-   * @brief Sets a callback function to be executed before process execution.
-   *
-   * The callback is invoked in the child process right before execvp() is
-   * called. This allows for last-minute setup or cleanup operations.
-   *
-   * @param[in] handler Function pointer to the callback. Can be NULL to unset.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpExecBefore (void (*handler) (DPId id));
-  /**
-   * @brief Sets a callback function to be executed when process execution
-   * fails.
-   *
-   * The callback is invoked in the child process when execvp() fails or when
-   * environment setup fails before process execution.
-   *
-   * @param[in] handler Function pointer to the callback. Can be NULL to unset.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpExecFail (void (*handler) (DPId id));
-  /**
-   * @brief Sets a callback function to be executed after process exits
-   * normally.
-   *
-   * The callback is invoked in the parent process when a child process
-   * terminates normally (via exit() rather than being killed by a signal).
-   *
-   * @param[in] handler Function pointer to the callback (receives process ID and exit code). Can be NULL to unset.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpExecAfterExit (void (*handler) (DPId id, DPInt code));
-  /**
-   * @brief Sets a callback function to be executed after process is terminated
-   * by signal.
-   *
-   * The callback is invoked in the parent process when a child process
-   * is terminated by a signal (rather than exiting normally).
-   *
-   * @param[in] handler Function pointer to the callback (receives process ID and signal number). Can be NULL to unset.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpExecAfterSig (void (*handler) (DPId id, DPInt sig));
-  /**
-   * @brief Gets a human-readable error message for the last error.
-   *
-   * This function retrieves the error string corresponding to the last error
-   * that occurred in the library, including any additional detail information.
-   *
-   * @param[out] err Buffer to store the error message string.
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes written, if not NULL.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpGetErrorStr (DPChar *err, DPSize sz, DPSize *used);
+  const DPChar *dpStatusText (DPStatus status);
 
   /**
-   * @brief Initializes a process definition with the specified parameters.
+   * Sets the defaults of a specification: any identifier, no limits, one
+   * rotated log, no delays. Name, app, dir and args are left to fill in.
    *
-   * This function creates and initializes a process definition structure
-   * with the provided name, executable path, working directory, arguments,
-   * and environment variables. All string parameters are copied internally.
-   *
-   * @param[out] def Pointer to store the initialized process definition.
-   * @param[in] name Process name (must start with letter, contain only alphanumeric characters, underscore, or hyphen).
-   * @param[in] app Path to the executable file.
-   * @param[in] dir Working directory for the process.
-   * @param[in] args Null-terminated array of command-line arguments.
-   * @param[in] envs Null-terminated array of environment variables in "KEY=VALUE" format.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
+   * @param spec Specification to prepare.
    */
-  DP_API DPStatus dpProcDefInit (DPProcDef *def, const DPChar *name,
-                                 const DPChar *app, const DPChar *dir,
-                                 const DPChar *const args[],
-                                 const DPChar *const envs[]);
-  /**
-   * @brief Cleans up and destroys a process definition.
-   *
-   * This function deallocates all memory associated with the process
-   * definition including the name, executable path, working directory,
-   * arguments, and environment variables.
-   *
-   * @param[in,out] def Pointer to the process definition to destroy (will be set to NULL after destruction).
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcDefDestroy (DPProcDef *def);
-  /**
-   * @brief Gets the process name from a process definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] name Buffer to store the process name.
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes used, if not NULL.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcDefGetName (const DPProcDef *def, DPChar *name,
-                                    DPSize sz, DPSize *used);
-  /**
-   * @brief Gets the executable path from a process definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] app Buffer to store the executable path.
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes used, if not NULL.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcDefGetApp (const DPProcDef *def, DPChar *app,
-                                   DPSize sz, DPSize *used);
-  /**
-   * @brief Gets the working directory from a process definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] dir Buffer to store the working directory path.
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes used, if not NULL.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcDefGetDir (const DPProcDef *def, DPChar *dir,
-                                   DPSize sz, DPSize *used);
-  /**
-   * @brief Gets the number of command-line arguments from a process
-   * definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] argc Pointer to store the argument count.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcDefGetArgc (const DPProcDef *def, DPSize *argc);
-  /**
-   * @brief Gets a specific command-line argument by index from a process
-   * definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] arg Buffer to store the argument string.
-   * @param[in] idx Index of the argument to retrieve (0-based).
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes used, if not NULL.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number. Returns DP_EBOUND if idx is out of range.
-   */
-  DP_API DPStatus dpProcDefGetArg (const DPProcDef *def, DPChar *arg,
-                                   DPByte idx, DPSize sz, DPSize *used);
-  /**
-   * @brief Gets the number of environment variables from a process definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] argc Pointer to store the environment variable count.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcDefGetEnvc (const DPProcDef *def, DPSize *argc);
-  /**
-   * @brief Gets a specific environment variable by index from a process
-   * definition.
-   *
-   * @param[in] def Process definition to query.
-   * @param[out] env Buffer to store the environment variable in "KEY=VALUE" format.
-   * @param[in] idx Index of the environment variable to retrieve (0-based).
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes used, if not NULL.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number. Returns DP_EBOUND if idx is out of range.
-   */
-  DP_API DPStatus dpProcDefGetEnv (const DPProcDef *def, DPChar *env,
-                                   DPByte idx, DPSize sz, DPSize *used);
+  DPVoid dpSpecInit (DPSpec *spec);
 
   /**
-   * @brief Initializes a process attributes structure with default values.
+   * Finds the working directory, which holds the process list and the logs:
+   * dir itself, else $DPAL_HOME, else .dpal in the home directory (created
+   * when missing), else the current directory.
    *
-   * This function allocates and initializes a process attributes structure
-   * with default values: no memory limit, no log size limit, 1 log rotation
-   * file, and no restart delay.
-   *
-   * @param[out] attr Pointer to store the initialized process attributes.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
+   * @param dir   Wanted directory, or NULL.
+   * @param out   Receives the absolute path.
+   * @param size  Capacity of out in bytes; DP_PATH_MAX is enough.
+   * @param error Receives the details of a failure, unless NULL.
+   * @return DP_OK on success, DP_EARG when the path is too long, or DP_ESYS
+   *         when it is no directory.
    */
-  DP_API DPStatus dpProcAttrInit (DPProcAttr *attr);
-  /**
-   * @brief Cleans up and destroys a process attributes structure.
-   *
-   * This function deallocates all memory associated with the process
-   * attributes structure.
-   *
-   * @param[in,out] attr Pointer to the process attributes to destroy (will be set to NULL after destruction).
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrDestroy (DPProcAttr *attr);
-  /**
-   * @brief Sets the maximum memory limit for a process.
-   *
-   * @param[in,out] attr Process attributes to modify.
-   * @param[in] mem Maximum memory limit in bytes. Set to 0 for no limit.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrSetMaxMem (DPProcAttr *attr, DPQword mem);
-  /**
-   * @brief Gets the maximum memory limit for a process.
-   *
-   * @param[in] attr Process attributes to query.
-   * @param[out] mem Pointer to store the maximum memory limit in bytes (0 indicates no limit).
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrGetMaxMem (const DPProcAttr *attr, DPQword *mem);
-  /**
-   * @brief Sets the maximum log file size for a process.
-   *
-   * @param[in,out] attr Process attributes to modify.
-   * @param[in] sz Maximum log file size in bytes. Set to 0 for no limit.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrSetLogMaxSize (DPProcAttr *attr, DPQword sz);
-  /**
-   * @brief Gets the maximum log file size for a process.
-   *
-   * @param[in] attr Process attributes to query.
-   * @param[out] sz Pointer to store the maximum log file size in bytes (0 indicates no limit).
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrGetLogMaxSize (const DPProcAttr *attr,
-                                           DPQword *sz);
-  /**
-   * @brief Sets the number of log rotation files for a process.
-   *
-   * @param[in,out] attr Process attributes to modify.
-   * @param[in] rot Number of log rotation files to keep.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrSetLogRot (DPProcAttr *attr, DPByte rot);
-  /**
-   * @brief Gets the number of log rotation files for a process.
-   *
-   * @param[in] attr Process attributes to query.
-   * @param[out] rot Pointer to store the number of log rotation files.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrGetLogRot (const DPProcAttr *attr, DPByte *rot);
-  /**
-   * @brief Sets the restart delay in seconds for a process.
-   *
-   * This delay is applied before restarting a process that has exited
-   * or been terminated, providing a cooling-off period to prevent
-   * rapid restart loops.
-   *
-   * @param[in,out] attr Process attributes to modify.
-   * @param[in] sec Restart delay in seconds. Set to 0 for no delay.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrSetRestartSec (DPProcAttr *attr, DPDword sec);
-  /**
-   * @brief Gets the restart delay in seconds for a process.
-   *
-   * @param[in] attr Process attributes to query.
-   * @param[out] sec Pointer to store the restart delay in seconds (0 indicates no delay).
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcAttrGetRestartSec (const DPProcAttr *attr,
-                                           DPDword *sec);
+  DPStatus dpWorkdir (const DPChar *dir, DPChar *out, DPSize size,
+                      DPError *error);
 
   /**
-   * @brief Registers a new process into the process manager.
+   * Builds the path of the log of a process: "log/NAME-out.log" or
+   * "log/NAME-err.log" in the working directory. Rotated logs have .0, .1
+   * and so on appended, .0 being the newest.
    *
-   * @param[in,out] id Process identifier assigned during registration. It is
-   * possible to provide a positive number (including zero) as a suggestion. If
-   * such an identifier is already allocated, the next free identifier higher
-   * than the provided one is utilized.
-   *
-   * @param[in] def Process definition. An internal clone is created during registration,
-   *               so the provided structure must still be cleaned up using dpProcDefDestroy().
-   *
-   * @param[in] attr Process attributes. An internal clone is created during registration,
-   *                so the provided structure must still be cleaned up using dpProcAttrDestroy().
-   *
-   * @return On success, the function return 0; on error, it returns a negative
-   * error number.
+   * @param workdir Working directory.
+   * @param name    Name of the process.
+   * @param output  Output to get the log of.
+   * @param out     Receives the path.
+   * @param size    Capacity of out in bytes; DP_PATH_MAX is enough.
+   * @return DP_OK on success, or DP_EARG for an invalid name or when the path
+   *         does not fit.
    */
-  DP_API DPStatus dpProcReg (DPId *id, const DPProcDef *def,
-                             const DPProcAttr *attr);
-  /**
-   * @brief Unregisters a process from the process manager.
-   *
-   * This function removes a process from the process registry. The process
-   * must be in a stopped or errored state before it can be unregistered.
-   *
-   * @param[in] id Process identifier to unregister.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number. Returns DP_ENOT_STOPPED if process is still
-   * running.
-   */
-  DP_API DPStatus dpProcUnreg (DPId id);
-  /**
-   * @brief Starts a registered process.
-   *
-   * This function schedules a registered process to be started. The actual
-   * process execution occurs during the next dpTick() call. If the process
-   * is already running, this function has no effect.
-   *
-   * @param[in] id Process identifier to start.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcStart (DPId id);
-  /**
-   * @brief Stops a running process.
-   *
-   * This function schedules a running process to be stopped by sending
-   * SIGTERM signal. The actual termination occurs during the next dpTick()
-   * call. If the process is already stopped, this function has no effect.
-   *
-   * @param[in] id Process identifier to stop.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcStop (DPId id);
-  /**
-   * @brief Restarts a process (stops then starts it).
-   *
-   * This function schedules a process to be restarted. If the process is
-   * currently running, it will be stopped first, then started again after
-   * the configured restart delay.
-   *
-   * @param[in] id Process identifier to restart.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcRestart (DPId id);
-  /**
-   * @brief Gets a copy of the process definition for a registered process.
-   *
-   * This function creates a copy of the process definition (name, executable,
-   * working directory, arguments, environment variables) for the specified
-   * process. The caller is responsible for cleaning up the returned
-   * definition.
-   *
-   * @param[out] def Pointer to store the copied process definition.
-   * @param[in] id Process identifier to query.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcGetDef (DPProcDef *def, DPId id);
-  /**
-   * @brief Gets a copy of the process attributes for a registered process.
-   *
-   * This function creates a copy of the process attributes (memory limits,
-   * log settings, restart delay) for the specified process. The caller is
-   * responsible for cleaning up the returned attributes.
-   *
-   * @param[out] attr Pointer to store the copied process attributes.
-   * @param[in] id Process identifier to query.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcGetAttr (DPProcAttr *attr, DPId id);
-  /**
-   * @brief Gets runtime information for a registered process.
-   *
-   * This function retrieves current runtime information about a process
-   * including its state, restart count, and process ID (if running).
-   * The caller is responsible for cleaning up the returned info structure.
-   *
-   * @param[out] info Pointer to store the process runtime information.
-   * @param[in] id Process identifier to query.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcGetInfo (DPProcInfo *info, DPId id);
-  /**
-   * @brief Checks if a process identifier is registered.
-   *
-   * This function tests whether the specified process ID exists in the
-   * process registry.
-   *
-   * @param[in] id Process identifier to check.
-   *
-   * @return DP_OK if the process exists, DP_BREAK if it does not exist,
-   * or a negative error number on error.
-   */
-  DP_API DPStatus dpProcExists (DPId id);
+  DPStatus dpLogPath (const DPChar *workdir, const DPChar *name,
+                      DPOutput output, DPChar *out, DPSize size);
+
+  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+   * Declarations - Manager
+   * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
   /**
-   * @brief Finds the process identifier associated with the given name.
+   * Allocates a manager without processes. On Unix it handles SIGCHLD while
+   * it exists, and calls the handler that was set before.
    *
-   * This function searches for the specified name in the process registry and,
-   * if found, returns the associated identifier. If the name is found, the
-   * function returns DP_OK. Otherwise, if the name is not found or is invalid,
-   * the function returns DP_BREAK. Moreover, if the found parameter is not
-   * NULL and the name is found, the associated identifier is stored in the
-   * location pointed to by found.
+   * Except for dpShutdown(), a manager is to be used by one thread.
    *
-   * @param[out] found Pointer to a DPId where the found process identifier
-   * will be stored, if not NULL.
-   *
-   * @param[in] name The name to search for in the process registry.
-   *
-   * @return DPStatus DP_OK if the name is found. DP_BREAK if the name is not
-   * found or NULL.
-   *
-   * @note The function will also return DP_BREAK if the system is not properly
-   * initialized.
+   * @param workdir Working directory, as for dpWorkdir(). Not touched until
+   *                a process starts or dpServe() is called.
+   * @return New manager, or NULL when out of memory or the directory is not
+   *         usable; dpWorkdir() tells why.
    */
-  DP_API DPStatus dpProcFind (DPId *found, const DPChar *name);
-  /**
-   * @brief Initializes an iterator for traversing registered processes.
-   *
-   * This function initializes an iterator that can be used with
-   * dpProcIterNext() to traverse all registered processes in the process
-   * registry.
-   *
-   * @param[out] iter Pointer to the iterator to initialize.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcIter (DPProcIter *iter);
-  /**
-   * @brief Gets the next process identifier from the iterator.
-   *
-   * This function advances the iterator and retrieves the next process ID
-   * from the process registry. Process IDs are returned in ascending order.
-   *
-   * @param[in,out] iter Iterator to advance.
-   * @param[out] next Pointer to store the next process identifier, if not NULL.
-   *
-   * @return DP_OK if a next process was found, DP_BREAK if no more processes
-   * are available, or a negative error number on error.
-   */
-  DP_API DPStatus dpProcIterNext (DPProcIter *iter, DPId *next);
-  /**
-   * @brief Loads process definitions from an INI configuration file.
-   *
-   * This function parses an INI file and registers all process definitions
-   * found in the file. Each process is defined in its own section with
-   * properties like name, app, dir, args, and various attributes.
-   *
-   * @param[in] ini Path to the INI configuration file to load.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number. Returns DP_ECONF for configuration file errors.
-   */
-  DP_API DPStatus dpProcLoad (const DPChar *ini);
-  /**
-   * @brief Saves all registered process definitions to an INI configuration
-   * file.
-   *
-   * This function writes all currently registered processes and their
-   * definitions and attributes to an INI file. Each process is saved
-   * in its own section.
-   *
-   * @param[in] ini Path to the INI configuration file to create/overwrite.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcSave (const DPChar *ini);
+  DPManager *dpInit (const DPChar *workdir);
 
   /**
-   * @brief Cleans up and destroys a process info structure.
+   * Releases a manager. Processes still running are left behind; stop them
+   * with dpShutdown() before. Accepts NULL.
    *
-   * This function deallocates memory associated with a process info
-   * structure that was obtained from dpProcGetInfo().
-   *
-   * @param[in,out] info Pointer to the process info structure to destroy (will be set to NULL after destruction).
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
+   * @param manager Manager to destroy.
    */
-  DP_API DPStatus dpProcInfoDestroy (DPProcInfo *info);
-  /**
-   * @brief Gets the current state of a process.
-   *
-   * This function retrieves the current operational state of a process
-   * (e.g., running, stopped, exited, etc.) from a process info structure.
-   *
-   * @param[in] info Process info structure to query.
-   * @param[out] state Pointer to store the current process state.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcInfoGetState (const DPProcInfo *info,
-                                      DPProcState *state);
-  /**
-   * @brief Gets the restart count for a process.
-   *
-   * This function retrieves the number of times a process has been
-   * automatically restarted due to unexpected exits or signals.
-   *
-   * @param[in] info Process info structure to query.
-   * @param[out] restarts Pointer to store the restart count.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcInfoGetRestarts (const DPProcInfo *info,
-                                         DPDword *restarts);
-  /**
-   * @brief Gets the process ID (PID) of a running process.
-   *
-   * This function retrieves the operating system process ID for a
-   * currently running process. If the process is not running, the
-   * returned PID may be invalid.
-   *
-   * @param[in] info Process info structure to query.
-   * @param[out] pid Pointer to store the process ID.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number.
-   */
-  DP_API DPStatus dpProcInfoGetPid (const DPProcInfo *info, DPPid *pid);
+  DPVoid dpDestroy (DPManager *manager);
 
   /**
-   * @brief Gets the path of the log file capturing a process output.
+   * Gets the details of the last failure.
    *
-   * The path is relative to the working directory of the process manager
-   * (the directory the control process runs in). Only the current log file
-   * is returned; rotated files carry an additional numeric suffix. This
-   * function does not require the library to be initialized.
-   *
-   * @param[in] name Process name.
-   * @param[in] type Captured output stream (DP_LOG_STDOUT or DP_LOG_STDERR).
-   * @param[out] path Buffer to store the log file path (DP_LOG_PATH_MAX bytes
-   * are always sufficient).
-   * @param[in] sz Size of the buffer in bytes.
-   * @param[out] used Pointer to store the number of bytes required for the
-   * path including the null terminator, if not NULL. Set also when the buffer
-   * is too small.
-   *
-   * @return On success, the function returns 0; on error, it returns a
-   * negative error number. Returns DP_EINVALID for an invalid process name or
-   * stream type, and DP_ETOOLONG if the buffer is too small.
+   * @param manager Manager to inspect.
+   * @return Error record owned by the manager.
    */
-  DP_API DPStatus dpLogPath (const DPChar *name, DPLogType type, DPChar *path,
-                             DPSize sz, DPSize *used);
+  const DPError *dpError (const DPManager *manager);
+
+  /**
+   * Sets who receives messages about the work of the manager. Without a
+   * handler they are dropped.
+   *
+   * @param manager Manager to modify.
+   * @param handler Function to call, or NULL.
+   * @param user    Passed to handler.
+   */
+  DPVoid dpLogSetHandler (DPManager *manager, DPLogFn handler, DPVoid *user);
+
+  /**
+   * Takes over the working directory and accepts commands of DPClient. A
+   * directory has one such manager at a time, even after a crash.
+   *
+   * @param manager Manager to serve.
+   * @return DP_OK on success, DP_ETAKEN when another one serves the
+   *         directory, or DP_ESYS.
+   */
+  DPStatus dpServe (DPManager *manager);
+
+  /**
+   * Does the work of the manager: waits until something happens, then stores
+   * output, notices exits, starts what is due and answers clients. Call it in
+   * a loop.
+   *
+   * @param manager Manager to run.
+   * @param timeout Longest wait in milliseconds, 0 not to wait, or -1 to wait
+   *                as long as it takes.
+   * @return DP_TRUE to go on, DP_FALSE at the end: after dpShutdown(), once
+   *         every process has ended or did not in time, or when the manager
+   *         cannot wait anymore. dpError() has DP_OK in the first case.
+   */
+  DPBool dpRun (DPManager *manager, DPInt timeout);
+
+  /**
+   * Asks the manager to stop every process and dpRun() to return DP_FALSE
+   * when done: after 16 seconds at the latest, or more when a process has a
+   * longer stopSec. Safe to call from a signal handler or another thread.
+   *
+   * @param manager Manager to shut down.
+   */
+  DPVoid dpShutdown (DPManager *manager);
+
+  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+   * Declarations - Processes
+   * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+  /**
+   * Adds a process, not running yet.
+   *
+   * @param manager Manager to add to.
+   * @param spec    What to run; the manager keeps a copy.
+   * @param id      Receives the identifier, unless NULL.
+   * @return DP_OK on success, DP_EEXIST for a taken name, or another DP_E*
+   *         code.
+   */
+  DPStatus dpAdd (DPManager *manager, const DPSpec *spec, DPId *id);
+
+  /**
+   * Removes a stopped process. Its logs stay.
+   *
+   * @param manager Manager to remove from.
+   * @param id      Process to remove.
+   * @return DP_OK on success, DP_EMISSING, or DP_EACTIVE.
+   */
+  DPStatus dpRemove (DPManager *manager, DPId id);
+
+  /**
+   * Starts a stopped process. One that is stopping is started again once it
+   * has ended; one that runs or waits for its restart is left alone.
+   *
+   * @param manager Manager of the process.
+   * @param id      Process to start.
+   * @return DP_OK on success, DP_EMISSING, DP_EACTIVE for one that is being
+   *         removed, or DP_ESTART; it is then tried again after its
+   * restartSec.
+   */
+  DPStatus dpStart (DPManager *manager, DPId id);
+
+  /**
+   * Asks a process to end, together with the processes it has started:
+   * SIGTERM to its process group, Ctrl-Break on Windows. After its stopSec
+   * they are killed. Calling it again sends the signal again.
+   *
+   * @param manager Manager of the process.
+   * @param id      Process to stop.
+   * @return DP_OK on success, or DP_EMISSING. The process ends later, within
+   *         dpRun().
+   */
+  DPStatus dpStop (DPManager *manager, DPId id);
+
+  /**
+   * Stops a process as dpStop() does and starts it once it has ended. One
+   * that does not run is started right away, without waiting for its
+   * restartSec.
+   *
+   * @param manager Manager of the process.
+   * @param id      Process to restart.
+   * @return DP_OK on success, DP_EMISSING, DP_EACTIVE for one that is being
+   *         removed, or DP_ESTART.
+   */
+  DPStatus dpRestart (DPManager *manager, DPId id);
+
+  /**
+   * Gets the number of processes.
+   *
+   * @param manager Manager to inspect.
+   * @return Number of processes.
+   */
+  DPSize dpCount (const DPManager *manager);
+
+  /**
+   * Gets a process by position, ordered by identifier.
+   *
+   * @param manager Manager to inspect.
+   * @param index   Position below dpCount().
+   * @param info    Receives the snapshot.
+   * @return DP_FALSE when out of range.
+   */
+  DPBool dpAt (const DPManager *manager, DPSize index, DPInfo *info);
+
+  /**
+   * Finds a process by its name or identifier.
+   *
+   * @param manager Manager to search.
+   * @param target  Name, or identifier in decimal digits.
+   * @param info    Receives the snapshot.
+   * @return DP_OK on success, or DP_EMISSING.
+   */
+  DPStatus dpFind (DPManager *manager, const DPChar *target, DPInfo *info);
+
+  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+   * Declarations - Process list
+   * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+  /**
+   * Adds the processes of an INI file. On failure those before the error
+   * stay.
+   *
+   * @param manager Manager to add to.
+   * @param path    File to read, or NULL for dpal.ini in the working
+   *                directory, which is created when missing.
+   * @return DP_OK on success, DP_ESYNTAX, DP_EEXIST or another DP_E* code.
+   */
+  DPStatus dpLoad (DPManager *manager, const DPChar *path);
+
+  /**
+   * Makes the process list the same as an INI file, by name:
+   *
+   * - A process that is not in the list yet is added.
+   * - One that is not in the file is stopped as dpStop() does, and removed
+   *   once it has ended. Until then it is in DP_REMOVING.
+   * - One with another App, Dir, Arg or Env is changed, and restarted as
+   *   dpRestart() does if it runs.
+   * - Other settings are changed without a restart.
+   * - The rest is left alone.
+   *
+   * An Id matters only to a process that is added. On failure nothing has
+   * changed.
+   *
+   * @param manager Manager to change.
+   * @param path    File to read, or NULL for dpal.ini in the working
+   *                directory. It has to exist.
+   * @param flags   DPReloadFlags, or 0.
+   * @param changes Receives what was changed; release with
+   *                dpChangeListFree(). A process that fails to start is in
+   *                DP_WAITING with DP_EXIT_START.
+   * @return DP_OK on success, DP_ESYNTAX, DP_EEXIST for a name used twice, or
+   *         another DP_E* code.
+   */
+  DPStatus dpReload (DPManager *manager, const DPChar *path, DPDword flags,
+                     DPChangeList *changes);
+
+  /**
+   * Releases the changes of a list.
+   *
+   * @param changes List to empty.
+   */
+  DPVoid dpChangeListFree (DPChangeList *changes);
+
+  /**
+   * Writes the process list to an INI file. Processes in DP_REMOVING are left
+   * out.
+   *
+   * @param manager Manager to save.
+   * @param path    File to write, or NULL for dpal.ini in the working
+   *                directory, which is replaced at once, never left half
+   *                written.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpSave (DPManager *manager, const DPChar *path);
+
+  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+   * Declarations - Client
+   * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+  /**
+   * Allocates a client, not connected yet.
+   *
+   * @return New client, or NULL when out of memory.
+   */
+  DPClient *dpClientInit (void);
+
+  /**
+   * Disconnects and releases a client. Accepts NULL.
+   *
+   * @param client Client to destroy.
+   */
+  DPVoid dpClientDestroy (DPClient *client);
+
+  /**
+   * Gets the details of the last failure, on either side.
+   *
+   * @param client Client to inspect.
+   * @return Error record owned by the client.
+   */
+  const DPError *dpClientError (const DPClient *client);
+
+  /**
+   * Connects to the manager that serves a working directory.
+   *
+   * @param client  Client to connect.
+   * @param workdir Working directory, as for dpWorkdir().
+   * @return DP_OK on success, DP_EOFFLINE when none serves it, or another
+   *         DP_E* code.
+   */
+  DPStatus dpClientOpen (DPClient *client, const DPChar *workdir);
+
+  /**
+   * Lists processes.
+   *
+   * @param client Client to use.
+   * @param target Name or identifier of one, or NULL for all.
+   * @param list   Receives the processes; release with dpInfoListFree().
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientList (DPClient *client, const DPChar *target,
+                         DPInfoList *list);
+
+  /**
+   * Releases the processes of a list.
+   *
+   * @param list List to empty.
+   */
+  DPVoid dpInfoListFree (DPInfoList *list);
+
+  /**
+   * Adds a process; see dpAdd().
+   *
+   * @param client Client to use.
+   * @param spec   What to run.
+   * @param info   Receives the new process, unless NULL.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientAdd (DPClient *client, const DPSpec *spec, DPInfo *info);
+
+  /**
+   * Removes a stopped process; see dpRemove().
+   *
+   * @param client Client to use.
+   * @param target Name or identifier.
+   * @param info   Receives the process as it was, unless NULL.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientRemove (DPClient *client, const DPChar *target,
+                           DPInfo *info);
+
+  /**
+   * Starts a process; see dpStart().
+   *
+   * @param client Client to use.
+   * @param target Name or identifier.
+   * @param info   Receives the process, unless NULL.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientStart (DPClient *client, const DPChar *target,
+                          DPInfo *info);
+
+  /**
+   * Asks a process to end; see dpStop() and dpClientAwait().
+   *
+   * @param client Client to use.
+   * @param target Name or identifier.
+   * @param info   Receives the process, unless NULL.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientStop (DPClient *client, const DPChar *target, DPInfo *info);
+
+  /**
+   * Restarts a process; see dpRestart() and dpClientAwait().
+   *
+   * @param client Client to use.
+   * @param target Name or identifier.
+   * @param info   Receives the process, unless NULL.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientRestart (DPClient *client, const DPChar *target,
+                            DPInfo *info);
+
+  /**
+   * Waits until a process is in a state, e.g. DP_STOPPED after
+   * dpClientStop() or DP_RUNNING after dpClientRestart().
+   *
+   * @param client  Client to use.
+   * @param target  Name or identifier.
+   * @param state   State to wait for.
+   * @param timeout Longest wait in milliseconds.
+   * @param info    Receives the process, unless NULL.
+   * @return DP_OK on success, DP_ETIMEOUT, DP_ESTART when it is to run but
+   *         fails to start, DP_EMISSING when it is not in the list (anymore),
+   *         or another DP_E* code.
+   */
+  DPStatus dpClientAwait (DPClient *client, const DPChar *target,
+                          DPState state, DPDword timeout, DPInfo *info);
+
+  /**
+   * Adds the processes of an INI file; see dpLoad().
+   *
+   * @param client Client to use.
+   * @param path   File to read, relative to the current directory.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientLoad (DPClient *client, const DPChar *path);
+
+  /**
+   * Makes the process list the same as an INI file; see dpReload().
+   *
+   * @param client  Client to use.
+   * @param path    File to read, relative to the current directory, or NULL
+   *                for the list loaded on the next start.
+   * @param flags   DPReloadFlags, or 0.
+   * @param changes Receives what was changed; release with
+   *                dpChangeListFree().
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientReload (DPClient *client, const DPChar *path, DPDword flags,
+                           DPChangeList *changes);
+
+  /**
+   * Writes the process list to an INI file; see dpSave().
+   *
+   * @param client Client to use.
+   * @param path   File to write, relative to the current directory, or NULL
+   *               for the list loaded on the next start.
+   * @return DP_OK on success, or a DP_E* code.
+   */
+  DPStatus dpClientSave (DPClient *client, const DPChar *path);
+
+  /**
+   * Shuts the manager down; see dpShutdown().
+   *
+   * @param client  Client to use.
+   * @param timeout Longest wait for its end in milliseconds, 0 not to wait.
+   * @return DP_OK on success, DP_ETIMEOUT, or another DP_E* code.
+   */
+  DPStatus dpClientShutdown (DPClient *client, DPDword timeout);
+
+  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+   * Declarations - Logs
+   * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+  /**
+   * Allocates a log follower. It reads the log files, so it needs no manager
+   * and no connection.
+   *
+   * @param workdir Working directory, as for dpWorkdir().
+   * @param handler Receives the lines; those longer than 4096 bytes arrive in
+   *                pieces.
+   * @param user    Passed to handler.
+   * @return New follower, or NULL when out of memory or the directory is not
+   *         usable.
+   */
+  DPTail *dpTailInit (const DPChar *workdir, DPTailFn handler, DPVoid *user);
+
+  /**
+   * Releases a follower. Accepts NULL.
+   *
+   * @param tail Follower to destroy.
+   */
+  DPVoid dpTailDestroy (DPTail *tail);
+
+  /**
+   * Gets the details of the last failure.
+   *
+   * @param tail Follower to inspect.
+   * @return Error record owned by the follower.
+   */
+  const DPError *dpTailError (const DPTail *tail);
+
+  /**
+   * Adds a process to follow, before dpTailStart(). Its logs need not exist
+   * yet. Adding it again changes nothing.
+   *
+   * @param tail Follower to modify.
+   * @param name Name of the process.
+   * @return DP_OK on success, or DP_EARG or DP_EMEM.
+   */
+  DPStatus dpTailAdd (DPTail *tail, const DPChar *name);
+
+  /**
+   * Delivers the last lines of each log, one log after another.
+   *
+   * @param tail  Follower to start.
+   * @param lines Number of lines per log, rotated files included.
+   * @return DP_OK on success, or DP_ESYS.
+   */
+  DPStatus dpTailStart (DPTail *tail, DPSize lines);
+
+  /**
+   * Delivers the lines that arrived since the last call; meant to be called
+   * a few times a second. It keeps up with log rotation. A line without
+   * its newline is delivered once no more of it arrives.
+   *
+   * @param tail Follower to poll.
+   * @return DP_OK on success, or DP_ESYS.
+   */
+  DPStatus dpTailPoll (DPTail *tail);
+
+  /**
+   * Delivers the lines still waiting for their newline.
+   *
+   * @param tail Follower to flush.
+   * @return DP_OK on success, or DP_ESYS.
+   */
+  DPStatus dpTailFlush (DPTail *tail);
 
 #ifdef __cplusplus
 }

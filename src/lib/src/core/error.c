@@ -1,4 +1,4 @@
-/**
+/*
  * Daemon Pal - Compact user-space tool/library for process management.
  * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
@@ -32,138 +32,24 @@
 
 #include "core/error.h"
 #include "plat/common.h"
-#include "plat/logger.h"
-#include "plat/str.h"
+#include "plat/system.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  * Definitions - Private
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-static DPStatus gLastErrorCode = DP_EINIT;
-static const DPChar *gLastErrorDetail = NULL;
-
-#define ERROR_START (DP_EINIT)
-#define ERROR_END (DP_ECONF)
-
-static const DPChar *ERROR_NONE = "No error";
-static const DPChar *ERROR_BREAK = "No error (break)";
-static const DPChar *ERROR_NOT_IMPLEMENTED = "Function is not implemented";
-static const DPChar *ERROR_UNEXPECTED = "Unexpected error";
-
-static const DPChar *ERRORS[] = {
-  // DP_EINIT
-  "Not initialized",
-  // DP_EALLOC
-  "Allocation error",
-  // DP_ENULL
-  "Null pointer",
-  // DP_EINVALID
-  "Invalid value",
-  // DP_ENOT_FOUND
-  "Not found",
-  // DP_EACCESS
-  "Permission denied",
-  // DP_EDOUBLE_INIT
-  "Library initialized more than once",
-  // DP_EPIPE
-  "Pipe creation failed",
-  // DP_ECLOSE
-  "Close failed",
-  // DP_EREAD
-  "Read failed",
-  // DP_EWRITE
-  "Write failed",
-  // DP_EWAIT
-  "Wait for process failed",
-  // DP_EPID
-  "Invalid PID",
-  // DP_EFD
-  "Invalid file descriptor",
-  // DP_EPROCESS_CREATE
-  "Process start failed",
-  // DP_EPROCESS_STOP
-  "Process termination failed",
-  // DP_ELOG
-  "Log failed",
-  // DP_ETOOLONG
-  "Provided input is too long",
-  // DP_ENOT_STOPPED
-  "Process is not stopped",
-  // DP_EBOUND
-  "Out of bound access",
-  // DP_EEXIST
-  "Process already exists",
-  // DP_ESELECT
-  "Select failed",
-  // DP_ECONF
-  "Invalid configuration file",
-};
-
-COMPILE_ASSERT (ERROR_END - ERROR_START + 1 == COUNTOF (ERRORS));
-
-static DPStatus
-dpGetErrorStrByCode (DPStatus code, DPChar *err, DPSize sz, DPSize *used)
+static DPVoid
+dpFailV (DPError *error, DPStatus status, DPInt code, const DPChar *fmt,
+         DPVaList args)
 {
-  CHECK_NULL_RETURN (err);
+  // The arguments may point into the record, so it is written at the end.
+  DPChar message[DP_ERROR_MAX];
+  dpStrFmtV (message, sizeof (message), fmt, args);
 
-  const DPChar *error = NULL;
-  switch (code)
-    {
-    case DP_OK:
-      error = ERROR_NONE;
-      break;
-
-    case DP_BREAK:
-      error = ERROR_BREAK;
-      break;
-
-    case DP_EINIT:
-    case DP_EALLOC:
-    case DP_ENULL:
-    case DP_EINVALID:
-    case DP_ENOT_FOUND:
-    case DP_EACCESS:
-    case DP_EDOUBLE_INIT:
-    case DP_EPIPE:
-    case DP_ECLOSE:
-    case DP_EREAD:
-    case DP_EWRITE:
-    case DP_EWAIT:
-    case DP_EPID:
-    case DP_EFD:
-    case DP_EPROCESS_CREATE:
-    case DP_EPROCESS_STOP:
-    case DP_ELOG:
-    case DP_ETOOLONG:
-    case DP_ENOT_STOPPED:
-    case DP_EBOUND:
-    case DP_EEXIST:
-    case DP_ESELECT:
-    case DP_ECONF:
-      error = ERRORS[code - ERROR_START];
-      break;
-
-    case DP_ENOT_IMPLEMENTED:
-      error = ERROR_NOT_IMPLEMENTED;
-      break;
-
-    case DP_EUNEXPECTED:
-      error = ERROR_UNEXPECTED;
-      break;
-    }
-
-  if (error == NULL)
-    {
-      error = ERROR_UNEXPECTED;
-    }
-
-  dpStrncpy (err, error, sz);
-  if (used != NULL)
-    {
-      *used = MIN (dpStrlen (error) + 1, sz);
-    }
-
-  return DP_OK;
+  error->status = status;
+  error->line = 0;
+  error->code = code;
+  dpStrFmt (error->message, sizeof (error->message), "%s", message);
 }
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
@@ -171,107 +57,52 @@ dpGetErrorStrByCode (DPStatus code, DPChar *err, DPSize sz, DPSize *used)
  * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
 DPStatus
-dpSetError (DPStatus code, const DPChar *detail)
+dpFail (DPError *error, DPStatus status, const DPChar *fmt, ...)
 {
-  if (code == DP_OK)
-    {
-      return DP_OK;
-    }
+  DPVaList args;
+  DP_VA_START (args, fmt);
+  dpFailV (error, status, 0, fmt, args);
+  DP_VA_END (args);
 
-  gLastErrorCode = code;
-  gLastErrorDetail = detail;
-
-  return gLastErrorCode;
+  return status;
 }
 
 DPStatus
-dpPrintErrorByCode (DPStatus code, const DPChar *detail, const DPChar *prefix)
+dpFailSys (DPError *error, DPStatus status, DPInt code, const DPChar *fmt, ...)
 {
-  static const DPChar *PREFIX_EMPTY = "";
-  static const DPChar *DELIM_EMPTY = "";
-  static const DPChar *DELIM_COLON = ": ";
+  DPVaList args;
+  DP_VA_START (args, fmt);
+  dpFailV (error, status, code, fmt, args);
+  DP_VA_END (args);
 
-  const DPChar **pre;
-  const DPChar **delim;
-  if (prefix != NULL)
-    {
-      pre = &prefix;
-      delim = &DELIM_COLON;
-    }
-  else
-    {
-      pre = &PREFIX_EMPTY;
-      delim = &DELIM_EMPTY;
-    }
+  DPChar reason[DP_REASON_MAX];
+  dpSysErrorText (code, reason, sizeof (reason));
+  DPSize length = dpStrLen (error->message);
+  dpStrFmt (error->message + length, sizeof (error->message) - length, ": %s",
+            reason);
 
-#if _DEBUG
-  static const DPChar *INFO_EMPTY = "No additional info";
-  const DPChar **info = detail != NULL ? &detail : &INFO_EMPTY;
-#else
-  UNUSED (detail);
-  static const DPChar *INFO_EMPTY = "";
-  const DPChar **info = &INFO_EMPTY;
-#endif
-
-  switch (code)
-    {
-    case DP_OK:
-      DP_DEBUG ("%s%s%s", *pre, *delim, ERROR_NONE);
-      break;
-    case DP_BREAK:
-      DP_DEBUG ("%s%s%s", *pre, *delim, ERROR_BREAK);
-      break;
-
-    case DP_EINIT:
-    case DP_EALLOC:
-    case DP_ENULL:
-    case DP_EINVALID:
-    case DP_ENOT_FOUND:
-    case DP_EACCESS:
-    case DP_EDOUBLE_INIT:
-    case DP_EPIPE:
-    case DP_ECLOSE:
-    case DP_EREAD:
-    case DP_EWRITE:
-    case DP_EWAIT:
-    case DP_EPID:
-    case DP_EFD:
-    case DP_EPROCESS_CREATE:
-    case DP_EPROCESS_STOP:
-    case DP_ELOG:
-    case DP_ETOOLONG:
-    case DP_ENOT_STOPPED:
-    case DP_EBOUND:
-    case DP_EEXIST:
-    case DP_ESELECT:
-    case DP_ECONF:
-      DP_ERROR ("%s%s%s %s", *pre, *delim, ERRORS[code - ERROR_START], *info);
-      break;
-
-    case DP_ENOT_IMPLEMENTED:
-      DP_ERROR ("%s%s%s %s", *pre, *delim, ERROR_NOT_IMPLEMENTED, *info);
-      break;
-
-    case DP_EUNEXPECTED:
-      DP_FATAL ("%s%s%s %s", *pre, *delim, ERROR_UNEXPECTED, *info);
-      break;
-    }
-
-  return DP_OK;
+  return status;
 }
 
 DPStatus
-dpPrintError (const DPChar *prefix)
+dpFailMem (DPError *error)
 {
-  return dpPrintErrorByCode (gLastErrorCode, gLastErrorDetail, prefix);
+  return dpFail (error, DP_EMEM, "Out of memory");
 }
 
-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
- * Definitions - Public
- * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
-
-DPStatus
-dpGetErrorStr (DPChar *err, DPSize sz, DPSize *used)
+DPVoid
+dpLog (const DPLogger *logger, DPLogLevel level, const DPChar *fmt, ...)
 {
-  return dpGetErrorStrByCode (gLastErrorCode, err, sz, used);
+  if (!logger->handler)
+    {
+      return;
+    }
+
+  DPChar message[DP_ERROR_MAX];
+  DPVaList args;
+  DP_VA_START (args, fmt);
+  dpStrFmtV (message, sizeof (message), fmt, args);
+  DP_VA_END (args);
+
+  logger->handler (logger->user, level, message);
 }

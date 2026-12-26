@@ -25,49 +25,75 @@
 # You can contact the author(s) via email at ask <at> partoska.com.
 #
 
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-strict-aliasing -D_REENTRANT -Wall -Werror -Wextra -Werror=return-type -Werror=array-bounds -pedantic")
+# libdpal: static by default, shared with -DBUILD_SHARED_LIBS=ON.
 
-set(CMAKE_C_FLAGS_DEBUG "-O0 -g3 -D_DEBUG=1")
-set(CMAKE_C_FLAGS_RELEASE "-Os -g0 -DNDEBUG")
-
-option(WITH_SANITIZERS "Use address and undefined sanitizers")
-
-if(WITH_SANITIZERS)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-omit-frame-pointer -fsanitize=undefined -fsanitize=address -fsanitize=float-cast-overflow -fsanitize-address-use-after-scope -fno-sanitize-recover")
-    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-        # -fsanitize=integer is a Clang-only umbrella; GCC has no equivalent.
-        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=integer")
-    endif()
+# The platform layer has one implementation per kind of system.
+if(WIN32)
+    set(DPAL_PLAT_SRCS
+        src/plat/win32/win32.h src/plat/win32/win32.c src/plat/win32/system.c
+        src/plat/win32/loop.c src/plat/win32/child.c src/plat/win32/link.c
+        src/plat/win32/command.h src/plat/win32/command.c)
+else()
+    set(DPAL_PLAT_SRCS
+        src/plat/posix/posix.h src/plat/posix/posix.c src/plat/posix/system.c
+        src/plat/posix/loop.c src/plat/posix/child.c src/plat/posix/link.c)
 endif()
 
-option(WITH_VERBOSE_DEBUG "Extra verbose mode in Debug build")
+add_library(dpal
 
-if(WITH_VERBOSE_DEBUG)
-    set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -DDEBUG_SLOW=1")
-endif()
+    # Public headers
+    inc/dptypes.h inc/dpal.h
 
-add_library(dplib
-
-    # Public includes
-    inc/dpal.h inc/dpaltypes.h
-
-    # App layer
-    src/app/proc.c src/app/proc.h src/app/persist.h src/app/persist.c
+    # Application layer
+    src/app/manager.h src/app/manager.c src/app/server.c src/app/client.c
+    src/app/reload.c src/app/tail.c src/app/status.c
 
     # Business layer
-    src/bus/init.h src/bus/init.c src/bus/registry.h src/bus/registry.c
+    src/bus/job.h src/bus/job.c src/bus/registry.h src/bus/registry.c
+    src/bus/wire.h src/bus/wire.c
 
     # Core layer
-    src/core/error.h src/core/error.c
-    src/core/def.h src/core/def.c src/core/attr.h src/core/attr.c src/core/info.h src/core/info.c
-    src/core/log.h src/core/log.c
+    src/core/buffer.h src/core/buffer.c src/core/error.h src/core/error.c
+    src/core/ini.h src/core/ini.c src/core/logfile.h src/core/logfile.c
+    src/core/spec.h src/core/spec.c src/core/workdir.h src/core/workdir.c
 
     # Platform layer
-    src/plat/types.h src/plat/types.c src/plat/common.h src/plat/common.c
-    src/plat/io.h src/plat/io.c src/plat/logger.h src/plat/logger.c
-    src/plat/alloc.h src/plat/alloc.c src/plat/str.h src/plat/str.c
-    src/plat/env.h src/plat/env.c src/plat/select.h src/plat/select.c src/plat/filesys.h src/plat/filesys.c
-    src/plat/fork.h src/plat/fork.c src/plat/time.h src/plat/time.c)
+    src/plat/child.h src/plat/link.h src/plat/loop.h src/plat/system.h
+    src/plat/common.h src/plat/common.c ${DPAL_PLAT_SRCS})
 
-target_include_directories(dplib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inc")
-target_include_directories(dplib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(dpal PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/inc>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_include_directories(dpal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(dpal PRIVATE ${PL_WARNINGS} ${PL_SANITIZERS_STRICT})
+set_target_properties(dpal PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    PUBLIC_HEADER "inc/dptypes.h;inc/dpal.h"
+    # A DLL exports nothing unless told; the API is functions only, so
+    # exporting every symbol needs no dllexport in the headers.
+    WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+# On MSVC dpal.lib and dpal.pdb would clash with the dpal.exe of the
+# command line tool in the shared output directory.
+set(PL_LIB_NAME dpal)
+if(MSVC)
+    set(PL_LIB_NAME libdpal)
+endif()
+set_target_properties(dpal PROPERTIES OUTPUT_NAME ${PL_LIB_NAME})
+
+# The prefix in dpal.pc is relative to the installed file, so it stays right
+# under cmake --install --prefix and in unpacked archives.
+# The base only has to be absolute (/ is not on Windows).
+file(RELATIVE_PATH PL_PC_PREFIX
+    "${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "${CMAKE_BINARY_DIR}")
+string(REGEX REPLACE "/$" "" PL_PC_PREFIX "${PL_PC_PREFIX}")
+configure_file(dpal.pc.in "${CMAKE_CURRENT_BINARY_DIR}/dpal.pc" @ONLY)
+
+install(TARGETS dpal
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    PUBLIC_HEADER DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/dpal.pc"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")

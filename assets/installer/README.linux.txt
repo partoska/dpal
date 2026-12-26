@@ -2,9 +2,11 @@ Daemon Pal (dpal)
 
 Installed files:
   /usr/bin/dpal            The dpal command-line tool.
+  /usr/lib/libdpal.a       The library, with its pkg-config file.
+  /usr/include/dpal.h      The library headers.
 
 Quick start:
-  dpal -C &                Start the control process (daemon).
+  dpal -C --detach         Start the control process.
   dpal -l -a               List all managed processes.
   dpal -k                  Shut down the control process.
 

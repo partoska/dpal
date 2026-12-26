@@ -1,6 +1,6 @@
 {
   "name": "@partoska/dpal",
-  "version": "1.4.2",
+  "version": "2.0.0",
   "description": "Compact user-space tool for process management — supervise, restart, and persist long-running processes.",
   "bin": {
     "dpal": "bin/dpal.js"
@@ -10,10 +10,12 @@
     "README.md"
   ],
   "optionalDependencies": {
-    "@partoska/dpal-darwin": "1.4.2",
-    "@partoska/dpal-linux-x64": "1.4.2",
-    "@partoska/dpal-linux-arm64": "1.4.2",
-    "@partoska/dpal-linux-arm": "1.4.2"
+    "@partoska/dpal-darwin": "2.0.0",
+    "@partoska/dpal-linux-x64": "2.0.0",
+    "@partoska/dpal-linux-arm64": "2.0.0",
+    "@partoska/dpal-linux-arm": "2.0.0",
+    "@partoska/dpal-win32-x64": "2.0.0",
+    "@partoska/dpal-win32-arm64": "2.0.0"
   },
   "engines": {
     "node": ">=18"

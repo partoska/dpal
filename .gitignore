@@ -31,11 +31,13 @@ dist/
 
 # Npm distribution
 npm/*/bin/dpal
+npm/*/bin/dpal.exe
 
 # CMake artifact files
 build/
 _CPack_Packages/
 *.pkg
+*.msi
 *.deb
 *.rpm
 
