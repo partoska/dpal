@@ -222,13 +222,15 @@ $ dpal -l -a -F json
 ### Plain output
 
 ```
-List all processes
+$ dpal -l -a
    1: ticker           RUNNING  [   1441 ]        1 ↻
    3: crasher          RUNNING  [     -1 ]        6 ↻
    4: sleep            STOPPED  [     -1 ]        0 ↻
 ```
 
 The columns are ID, NAME, state, PID, and restart count. `RUNNING` with PID `-1` means the process exited and is waiting to be started again.
+
+`-l -a` prints `No processes` when the list is empty, `-c` prints the row of the new process, and `--reload` prints its changes or `Nothing to change`. The other commands print nothing on success: rely on the exit code.
 
 ### Logs
 

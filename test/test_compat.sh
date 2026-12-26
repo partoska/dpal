@@ -403,8 +403,9 @@ CTRL=""
 fails "no control process" -l -a
 
 control
+# 1.x also says what it does.
 check "dpal.ini is loaded without --ini, nothing starts" \
-    "$(cat "${WORK}/out")" "$(printf 'List all processes\n%4d: %-16s %-8s [ %6d ] %8d ↻' 1 plives_sh STOPPED -1 0)"
+    "$(sed '/^List all processes$/d' "${WORK}/out")" "$(printf '%4d: %-16s %-8s [ %6d ] %8d ↻' 1 plives_sh STOPPED -1 0)"
 }
 
 "part_${PART}"

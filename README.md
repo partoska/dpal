@@ -190,6 +190,12 @@ Options of commands:
 With several processes, all of them are handled, and the code is that of the
 first failure.
 
+### Plain output
+
+`-l` prints the processes it is asked for, or `No processes`; `-c` prints the
+new one with its ID and name; `--reload` prints what it changes. Other commands
+print nothing unless they fail. Errors go to standard error.
+
 ### JSON
 
 `-l`, `-s`, `-t`, `-r`, `-c` and `-d` print the processes they concern as an
@@ -344,13 +350,15 @@ status, and `dpError()` has the details. Everything is described in
 
 ## Upgrading from 1.x
 
-Lists of processes, logs, options and the output of `-l` stay as they are.
+Lists of processes, logs, options and the rows of `-l` stay as they are.
 
 - Before installing 2.0, stop the control process with the old version
   (`dpal -k`). The two versions cannot talk to each other.
 - Usage errors exit with 2 instead of 1, a missing control process with 3, and
   an unknown process with 4.
 - `dpal -v` prints one line, such as `dpal 2.0.0`, without the logo.
+- Commands no longer say what they do, so the plain output of `-l` starts with
+  the first process instead of `List all processes`.
 - A stop reaches everything a process has started, not just the process itself.
 - The library has a new interface.
 

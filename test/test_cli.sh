@@ -186,13 +186,13 @@ section "detach"
 # --- Formats ---------------------------------------------------------------
 
 # Two stopped processes keep the output deterministic (no PIDs).
-run -c /bin/sleep 100
-expect "create sleep" 0 "Create process"
-run -c /bin/sleep 200
-expect "create sleep-1" 0 "Create process"
-
 ROW1='   1: sleep            STOPPED  [     -1 ]        0 ↻'
 ROW2='   2: sleep-1          STOPPED  [     -1 ]        0 ↻'
+run -c /bin/sleep 100
+expect "create sleep" 0 "${ROW1}"
+run -c /bin/sleep 200
+expect "create sleep-1" 0 "${ROW2}"
+
 LOGS="${WORK}/log"
 
 # Prints the JSON of a process that was never started.
@@ -203,13 +203,11 @@ json() {
 }
 
 run -l -a
-expect "plain (default)" 0 "List all processes
-${ROW1}
+expect "plain (default)" 0 "${ROW1}
 ${ROW2}"
 
 run -l -a --format plain
-expect "plain (explicit)" 0 "List all processes
-${ROW1}
+expect "plain (explicit)" 0 "${ROW1}
 ${ROW2}"
 
 run -l -a -F json
@@ -227,7 +225,7 @@ run -l -a --format one
 expect "one" 0 'sleep
 sleep-1'
 
-# Targets by name and ID print no status lines in the machine formats.
+# Targets by name and ID, in the order they are given.
 run -l sleep-1 1 -F csv
 expect "csv targets" 0 'id,name,state,pid,restarts
 2,"sleep-1",stopped,-1,0
@@ -239,8 +237,7 @@ $(json 2 sleep-1)
 ]"
 
 run -l sleep-1
-expect "plain target" 0 "List process: sleep-1
-${ROW2}"
+expect "plain target" 0 "${ROW2}"
 
 # A missing target fails, but the output stays well-formed.
 run -l nope sleep -F json
@@ -255,24 +252,25 @@ expect "json only missing target" 4 '[
 run -l nope -F csv
 expect "csv only missing target" 4 'id,name,state,pid,restarts'
 run -l ""
-expect "empty target" 4 'List process: '
+expect "empty target" 4 ""
 
 run -s sleep -F json
 [ "${RC}" -eq 0 ] || fail "start json: ${ERR}"
 expect_in "start json" "${OUT}" '"name":"sleep","state":"running","pid":'
 run -t sleep -w
-expect "stop and wait" 0 "Stop process: sleep"
+expect "stop and wait" 0 ""
 run -l sleep -F json
 expect_in "last exit" "${OUT}" '"phase":"stopped","uptime":0,"lastExit":{"signal":15}'
 
 # The names printed by "one" are valid targets.
 run -d $("${DPAL}" -D "${WORK}" -l -a -F one)
-expect "delete via one" 0 "Delete process: sleep
-Delete process: sleep-1"
+expect "delete via one" 0 ""
 
 run -l -a -F json
 expect "json empty" 0 '[
 ]'
+run -l -a
+expect "plain empty" 0 "No processes"
 section "formats"
 
 # --- Failures to start -----------------------------------------------------
@@ -307,15 +305,15 @@ Arg=-c
 Arg=sleep 300 & echo \$!; wait
 EOF
 run -i "${BASE}/jobs.ini"
-expect "import" 0 "Importing from file: ${BASE}/jobs.ini"
+expect "import" 0 ""
 
 run -s gone
-expect "missing program" 1 "Start process: gone"
+expect "missing program" 1 ""
 expect_in "missing program" "${ERR}" "Cannot run /no/such/program"
 run -l gone -F json
 expect_in "missing program is explained" "${OUT}" '"lastExit":{"error":"Cannot run /no/such/program'
 run -t gone
-expect "stop waiting" 0 "Stop process: gone"
+expect "stop waiting" 0 ""
 section "failures to start"
 
 # --- Termination -----------------------------------------------------------
@@ -333,20 +331,20 @@ STRICT="$(logged strict)"
 CHILD="$(logged family)"
 
 run -t strict -w --timeout 5
-expect "StopSec ends a process that ignores the stop" 0 "Stop process: strict"
+expect "StopSec ends a process that ignores the stop" 0 ""
 gone "${STRICT}" || fail "StopSec: still running"
 run -l strict -F json
 expect_in "StopSec kills" "${OUT}" '"lastExit":{"signal":9}'
 
 run -t patient -w --timeout 2
-expect "no StopSec: never killed" 5 "Stop process: patient"
+expect "no StopSec: never killed" 5 ""
 alive "${PATIENT}" || fail "a process without StopSec was killed"
 run -l patient -F json
 expect_in "no StopSec: stopping" "${OUT}" '"phase":"stopping"'
 kill -9 "${PATIENT}"
 
 run -t family -w
-expect "stop family" 0 "Stop process: family"
+expect "stop family" 0 ""
 await "a stop reaches children" gone "${CHILD}"
 section "termination"
 
@@ -361,15 +359,13 @@ mkdir "${WORK}"
 run -C -a --detach
 [ "${RC}" -eq 0 ] || fail "reload: ${ERR}"
 run --reload
-expect "reload of the same list" 0 "Reloading process list
-Nothing to change"
+expect "reload of the same list" 0 "Nothing to change"
 pid() { "${DPAL}" -D "${WORK}" -l "$1" -F csv | sed 1d | cut -d, -f4; }
 KEEP="$(pid keep)"; TUNE="$(pid tune)"; EDIT="$(pid edit)"; DROP="$(pid drop)"
 
 { job keep 300; job tune 300 RestartSec=3; job edit 400; job more 300; } >"${WORK}/dpal.ini"
 run --reload --dry-run
-expect "dry run" 0 "Reloading process list
-Would add process: more
+expect "dry run" 0 "Would add process: more
 Would remove process: drop
 Would update process: tune
 Would restart process: edit"
@@ -387,8 +383,7 @@ drop"
 [ "$(pid edit)" = "${EDIT}" ] || fail "dry run has restarted a process"
 
 run --reload -a
-expect "reload" 0 "Reloading process list
-Add process: more
+expect "reload" 0 "Add process: more
 Remove process: drop
 Update process: tune
 Restart process: edit"
@@ -433,14 +428,13 @@ await "patient has started" grep -q . "${WORK}/log/patient-out.log"
 PATIENT="$(pid patient)"
 : >"${WORK}/dpal.ini"
 run --reload
-expect "reload of an empty list" 0 "Reloading process list
-Remove process: patient"
+expect "reload of an empty list" 0 "Remove process: patient"
 run -l -a -F json
 expect_in "removing" "${OUT}" '"state":"running","pid":'"${PATIENT}"',"restarts":0,"phase":"removing"'
 run -s -a
-expect "start all skips it" 0 "Start all processes"
+expect "start all skips it" 0 ""
 run -s patient
-expect "start of one being removed" 1 "Start process: patient"
+expect "start of one being removed" 1 ""
 alive "${PATIENT}" || fail "a process without StopSec was killed by a reload"
 "${DPAL}" -D "${WORK}" -t patient -w --timeout 10 >"${BASE}/wait" 2>&1 &
 WAITER=$!
@@ -453,7 +447,7 @@ rm "${WORK}/dpal.ini"
 run --reload
 [ "${RC}" -eq 1 ] || fail "reload of a missing list: exit code ${RC}"
 run -k -w
-expect "reload: kill" 0 "Shutting down control process"
+expect "reload: kill" 0 ""
 WORK="${MAIN}"
 section "reload"
 
@@ -481,7 +475,7 @@ expect "log of a missing process" 4 ""
 section "logs"
 
 run -k -w
-expect "kill and wait" 0 "Shutting down control process"
+expect "kill and wait" 0 ""
 run -l -a
 expect "kill has waited" 3 ""
 section "kill"
@@ -516,7 +510,7 @@ expect "crashed control process" 3 ""
 run -C --detach
 [ "${RC}" -eq 0 ] || fail "start after a crash: ${ERR}"
 run -k -w
-expect "kill after a crash" 0 "Shutting down control process"
+expect "kill after a crash" 0 ""
 section "crash recovery"
 
 # --- Long working directory ------------------------------------------------
@@ -529,7 +523,7 @@ run -C --detach
 run -l -a -F csv
 expect "long path" 0 "id,name,state,pid,restarts"
 run -k -w
-expect "long path: kill" 0 "Shutting down control process"
+expect "long path: kill" 0 ""
 section "long working directory"
 
 echo "OK"

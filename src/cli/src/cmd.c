@@ -59,42 +59,23 @@ dpcFailCall (DPCCall *call)
   call->result = call->result == DPC_EXIT_OK ? code : call->result;
 }
 
-/* Tells people what is going on. Other formats are read by programs. */
+/* Tells people that there is nothing to print. Other formats are read by
+ * programs. */
 static DPVoid
-dpcAnnounce (const DPCCall *call, const DPChar *verb, const DPChar *object,
-             const DPChar *detail)
+dpcNothing (const DPCCall *call, const DPChar *message)
 {
   if (call->args->format == DPC_FORMAT_PLAIN)
     {
-      dpcPrint ("%s %s%s%s\n", verb, object, detail ? ": " : "",
-                detail ? detail : "");
-      dpcFlush ();
+      dpcPrint ("%s\n", message);
     }
 }
 
-static const DPChar *
-dpcVerb (DPCCommand command)
-{
-  switch (command)
-    {
-    case DPC_START:
-      return "Start";
-    case DPC_STOP:
-      return "Stop";
-    case DPC_RESTART:
-      return "Restart";
-    case DPC_DELETE:
-      return "Delete";
-    default:
-      return "List";
-    }
-}
-
-/* Prints the process a command has changed. People have been told before. */
+/* Prints a process. People only want to see those they ask for and new ones;
+ * other changes are silent unless they fail. */
 static DPVoid
 dpcShow (DPCCall *call, const DPInfo *info)
 {
-  if (call->args->command == DPC_LIST
+  if (call->args->command == DPC_LIST || call->args->command == DPC_CREATE
       || call->args->format != DPC_FORMAT_PLAIN)
     {
       dpcListAdd (&call->list, info);
@@ -180,6 +161,11 @@ dpcListSome (DPCCall *call, const DPChar *target)
       dpcShow (call, &found.items[i]);
     }
 
+  if (found.count == 0)
+    {
+      dpcNothing (call, "No processes");
+    }
+
   dpInfoListFree (&found);
 }
 
@@ -210,8 +196,6 @@ dpcChangeAll (DPCCall *call)
 static DPVoid
 dpcApplyAll (DPCCall *call)
 {
-  dpcAnnounce (call, dpcVerb (call->args->command), "all processes", NULL);
-
   if (call->args->command == DPC_LIST)
     {
       dpcListSome (call, NULL);
@@ -228,7 +212,6 @@ dpcApplyEach (DPCCall *call)
   for (DPInt i = 0; i < call->args->operandCount; ++i)
     {
       const DPChar *target = call->args->operands[i];
-      dpcAnnounce (call, dpcVerb (call->args->command), "process", target);
       if (call->args->command == DPC_LIST)
         {
           dpcListSome (call, target);
@@ -243,8 +226,6 @@ dpcApplyEach (DPCCall *call)
 static DPVoid
 dpcCreate (DPCCall *call)
 {
-  dpcAnnounce (call, "Create", "process", NULL);
-
   DPChar dir[DP_PATH_MAX];
   if (!dpcCurrentDir (dir, sizeof (dir)))
     {
@@ -309,8 +290,6 @@ dpcReload (DPCCall *call)
   const DPCArgs *args = call->args;
   DPDword flags = (args->dryRun ? DP_RELOAD_DRY_RUN : 0)
                   | (args->all ? DP_RELOAD_START : 0);
-  dpcAnnounce (call, "Reloading", args->path ? "from file" : "process list",
-               args->path);
 
   DPChangeList changes;
   if (dpClientReload (call->client, args->path, flags, &changes) != DP_OK)
@@ -331,7 +310,7 @@ dpcReload (DPCCall *call)
 
   if (changes.count == 0)
     {
-      dpcAnnounce (call, "Nothing", "to change", NULL);
+      dpcNothing (call, "Nothing to change");
     }
 
   dpChangeListFree (&changes);
@@ -394,16 +373,12 @@ dpcExecuteGlobal (DPCCall *call)
   switch (args->command)
     {
     case DPC_IMPORT:
-      dpcAnnounce (call, "Importing", "from file", args->path);
       return dpClientLoad (call->client, args->path);
     case DPC_EXPORT:
-      dpcAnnounce (call, "Exporting", "to file", args->path);
       return dpClientSave (call->client, args->path);
     case DPC_PERSIST:
-      dpcAnnounce (call, "Persisting", "current processes", NULL);
       return dpClientSave (call->client, NULL);
     default:
-      dpcAnnounce (call, "Shutting down", "control process", NULL);
       return dpClientShutdown (call->client,
                                args->wait ? args->timeout * 1000 : 0);
     }

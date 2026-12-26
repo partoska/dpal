@@ -88,7 +88,7 @@ check "no control process" 3 "error: " -l -a
 check "start in the background" 0 "" -C --detach -i "${DIR}/jobs.ini"
 check "only one control process" 1 "error: " -C --detach
 check "list" 0 '"name":"echo","state":"stopped"' -l -a -F json
-check "start" 0 "Start all processes" -s -a -w
+check "start" 0 "" -s -a -w
 check "running" 0 '"phase":"running"' -l echo -F json
 for _ in $(seq 50); do
     dpal -L echo --no-follow | grep -q hello && break
@@ -100,7 +100,7 @@ check "restart is counted" 0 '"restarts":1' -l echo -F json
 check "stop" 0 "" -t -a -w
 check "stopped" 0 '"state":"stopped"' -l idle -F json
 check "reload changes nothing" 0 "Nothing to change" --reload -i "${DIR}/jobs.ini"
-check "delete" 0 "Delete process: idle" -d idle
+check "delete" 0 "" -d idle
 check "missing process" 4 "not found" -s idle
 check "persist" 0 "" -p
 check "kill" 0 "" -k -w
