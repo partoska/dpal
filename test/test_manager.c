@@ -1,6 +1,6 @@
 /*
  * Daemon Pal - Compact user-space tool/library for process management.
- * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+ * Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
  *
  * MIT License
@@ -33,13 +33,20 @@
 
 #include <signal.h>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #define WAIT_MAX (10000)
 
-/* Path of a log in the working directory /w. */
+/* Path of a log in the working directory /w, and one that does not exist. */
 #ifdef _WIN32
 #define DP_IN_W(name) "\\w\\log\\" name
+#define DP_NO_SUCH "no\\such"
 #else
 #define DP_IN_W(name) "/w/log/" name
+#define DP_NO_SUCH "no/such"
 #endif
 
 static DPChar workdir[DP_PATH_MAX];
@@ -54,6 +61,11 @@ static DPManager *manager;
 static DPInt
 behave (const DPChar *how, DPChar **more)
 {
+#ifdef _WIN32
+  // Text mode would write CRLF.
+  _setmode (_fileno (stdout), _O_BINARY);
+#endif
+
   if (strcmp (how, "talk") == 0)
     {
       const DPChar *value = getenv ("DPTEST_VALUE");
@@ -415,21 +427,11 @@ testArguments (DPVoid)
   DP_ASSERT_EQ (dpStart (manager, 1), DP_OK);
   DP_ASSERT (runUntil ("args", DP_WAITING));
 
-  // Text mode of Windows writes CRLF.
   DPChar path[DP_PATH_MAX];
-  DPChar text[1024];
-  DPSize size = 0;
   dpLogPath (workdir, "args", DP_STDOUT, path, sizeof (path));
-  for (const DPChar *c = dpTestRead (path); *c && size + 1 < sizeof (text);
-       ++c)
-    {
-      text[size] = *c;
-      size += *c != '\r';
-    }
-
-  text[size] = '\0';
-  DP_ASSERT_STR (text, "<two words>\n<>\n<say \"hi\">\n<back\\>\n<a b\\>\n"
-                       "<a\\\"b\\c>\n<%PATH% $HOME>\n<* & | > ^>\n");
+  DP_ASSERT_STR (dpTestRead (path),
+                 "<two words>\n<>\n<say \"hi\">\n<back\\>\n<a b\\>\n"
+                 "<a\\\"b\\c>\n<%PATH% $HOME>\n<* & | > ^>\n");
   end ();
 }
 
@@ -817,7 +819,7 @@ testPaths (DPVoid)
   DP_ASSERT_EQ (dpLogPath ("/w", "../web", DP_STDOUT, path, sizeof (path)),
                 DP_EARG);
   DP_ASSERT_EQ (dpWorkdir ("no/such", path, sizeof (path), &error), DP_ESYS);
-  DP_ASSERT (strstr (error.message, "no/such") != NULL);
+  DP_ASSERT (strstr (error.message, DP_NO_SUCH) != NULL);
   DP_ASSERT (!dpInit ("no/such"));
 }
 

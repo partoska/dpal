@@ -1,6 +1,6 @@
 /*
  * Daemon Pal - Compact user-space tool/library for process management.
- * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+ * Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
  *
  * MIT License
@@ -52,7 +52,7 @@ BEGIN
       VALUE "FileDescription", "Daemon Pal process manager"
       VALUE "FileVersion", "@PROJECT_VERSION@"
       VALUE "InternalName", "dpal"
-      VALUE "LegalCopyright", "Copyright (C) 2024 Fabrika Charvat s.r.o."
+      VALUE "LegalCopyright", "Copyright (C) 2024-2026 Fabrika Charvat s.r.o."
       VALUE "OriginalFilename", "dpal.exe"
       VALUE "ProductName", "Daemon Pal"
       VALUE "ProductVersion", "@PROJECT_VERSION@"

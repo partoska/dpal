@@ -15,4 +15,4 @@ for documentation and usage.
 
 ## License
 
-MIT. Copyright (C) 2024 Fabrika Charvat s.r.o.
+MIT. Copyright (C) 2024-2026 Fabrika Charvat s.r.o.

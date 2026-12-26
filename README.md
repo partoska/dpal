@@ -45,6 +45,13 @@ The same functions are available to C programs as a library, `libdpal`.
 brew install partoska/tap/dpal
 ```
 
+### APT (Debian 13+, Ubuntu 24.04+, amd64/arm64/armhf)
+
+```bash
+curl -fsSL https://partoska.github.io/apt/setup.sh | sudo sh
+sudo apt install dpal
+```
+
 ### Scoop (Windows)
 
 ```powershell
@@ -354,14 +361,14 @@ security issue, follow [SECURITY.md](SECURITY.md).
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE.txt). Third-party
-notices are listed in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+This project is licensed under the [MIT License](LICENSE.txt).
 
 ## Contact
 
-You can contact the author(s) via email at ask <at> partoska.com.
+Project website: <https://lab.partoska.com/dpal>. You can contact the
+author(s) via email at ask &lt;at&gt; partoska.com.
 
 ## Copyright
 
-Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
 Developed by Partoska Laboratory team, &lt;<https://lab.partoska.com>&gt;

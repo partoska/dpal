@@ -1,6 +1,6 @@
 /*
  * Daemon Pal - Compact user-space tool/library for process management.
- * Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+ * Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
  * Developed by Partoska Laboratory team, <https://lab.partoska.com>
  *
  * MIT License
@@ -46,7 +46,7 @@ static const DPChar *const DPC_LOGO[] = {
   "/____/ \\_,_/ \\__//_/_/_/\\___//_//_//_/    \\_,_//_/",
   "",
   "Daemon Pal v" DP_VERSION ", <https://lab.partoska.com/dpal>",
-  "Copyright (C) 2024 Fabrika Charvat s.r.o.",
+  "Copyright (C) 2024-2026 Fabrika Charvat s.r.o.",
   "Licensed under the MIT License.",
   "",
 };

@@ -160,7 +160,7 @@ Make sure one is running (`dpal -C --detach`) and that both use the same `-D` or
 
 ## License
 
-MIT. Copyright (C) 2024 Fabrika Charvat s.r.o. Developed by the
+MIT. Copyright (C) 2024-2026 Fabrika Charvat s.r.o. Developed by the
 [Partoska Laboratory](https://lab.partoska.com) team.
 
 ## Links

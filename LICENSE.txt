@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (C) 2024 Fabrika Charvat s.r.o.
+Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
 Developed by Partoska Laboratory team, <https://lab.partoska.com>
 You can contact the author(s) via email at ask <at> partoska.com.
 

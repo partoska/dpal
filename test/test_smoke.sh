@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Daemon Pal - Compact user-space tool/library for process management.
-# Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+# Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
 # Developed by Partoska Laboratory team, <https://lab.partoska.com>
 #
 # MIT License

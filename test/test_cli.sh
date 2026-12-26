@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Daemon Pal - Compact user-space tool/library for process management.
-# Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+# Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
 # Developed by Partoska Laboratory team, <https://lab.partoska.com>
 #
 # MIT License
@@ -153,7 +153,7 @@ for OPTION in -V -v --vers; do
     expect "version with ${OPTION}" 0 "${VERSION}"
 done
 BANNER="Daemon Pal v${VERSION#dpal }, <https://lab.partoska.com/dpal>
-Copyright (C) 2024 Fabrika Charvat s.r.o.
+Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
 Licensed under the MIT License."
 run -h
 [ "${RC}" -eq 0 ] || fail "help"
@@ -488,14 +488,26 @@ section "kill"
 
 # --- After a crash ---------------------------------------------------------
 
+rss() {
+    ps -o rss= -p "$1" 2>/dev/null | tr -d ' '
+}
+
+/bin/sleep 100 &
+IDLE=$!
 "${DPAL}" -C -D "${WORK}" >"${WORK}/ctrl.log" 2>&1 &
 CTRL=$!
 await "control process" "${DPAL}" -D "${WORK}" -l -a
-RSS="$(ps -o rss= -p "${CTRL}" 2>/dev/null | tr -d ' ')"
+RSS="$(rss "${CTRL}")"
+# Compared with a program that does nothing: under QEMU, as in the build for
+# ARMv6, the memory of a process includes the emulator.
+IDLE_RSS="$(rss "${IDLE}")"
+kill "${IDLE}"
+wait "${IDLE}" 2>/dev/null
 # Sanitizers need a lot of memory of their own.
-if [ -n "${RSS}" ] && ! grep -q __asan_init "${DPAL}"; then
-    [ "${RSS}" -lt 4096 ] || fail "the control process takes ${RSS} KB of memory"
-    section "memory: ${RSS} KB"
+if [ -n "${RSS}" ] && [ -n "${IDLE_RSS}" ] && ! grep -q __asan_init "${DPAL}"; then
+    [ "$((RSS - IDLE_RSS))" -lt 2048 ] ||
+        fail "the control process takes ${RSS} KB of memory, sleep ${IDLE_RSS} KB"
+    section "memory: ${RSS} KB, sleep ${IDLE_RSS} KB"
 fi
 kill -9 "${CTRL}"
 wait "${CTRL}" 2>/dev/null

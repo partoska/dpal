@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Daemon Pal - Documentation Generator
-# Copyright (C) 2024 Fabrika Charvat s.r.o. All rights reserved.
+# Copyright (C) 2024-2026 Fabrika Charvat s.r.o.
 # Developed by Partoska Laboratory team, <https://lab.partoska.com>
 #
 # MIT License
